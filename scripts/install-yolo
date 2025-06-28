@@ -1,0 +1,133 @@
+#!/bin/sh
+#skrypt instalujacy YOLO na komputerze Jetson Orin
+#jugol
+#2025
+
+VEVNNAME=YOLO
+
+#https://forums.developer.nvidia.com/t/pytorch-for-jetson/72048
+#standardowo linki dla CUDA 12.2 ale CheckCUDA może to zmienić dla CUDA 12.4
+TORCHURL="https://nvidia.box.com/shared/static/mp164asf3sceb570wvjsrezk1p4ftj8t.whl"
+TORCHNAME="torch-2.3.0-cp310-cp310-linux_aarch64.whl"
+TORCHVISIONURL="https://nvidia.box.com/shared/static/xpr06qe6ql3l6rj22cu3c45tz1wzi36p.whl"
+TORCHVISIONNAME="torchvision-0.18.0a0+6043bc2-cp310-cp310-linux_aarch64.whl"
+
+#https://www.elinux.org/Jetson_Zoo#ONNX_Runtime
+ONNXURL="https://nvidia.box.com/shared/static/6l0u97rj80ifwkk8rqbzj1try89fk26z.whl"
+ONNXNAME="onnxruntime_gpu-1.19.0-cp310-cp310-linux_aarch64.whl"
+
+#zaleznosci do ultralytics przyspieszajace instalacje
+ULTRALYTYCSREQ="pyparsing==3.1.1 protobuf==3.20.3 tensorflow==2.19.0 sympy==1.13.3 packaging==24.2 opt_einsum==3.4.0 libclang==18.1.1 keras==3.9.2 joblib==1.4.2"
+
+warn () { echo "\e[33m$*\e[m" >&2 ; }
+success () { echo "\e[32m$*\e[m" ; }
+
+#set -e
+
+CheckInternet(){
+    ping -qc5 8.8.8.8 >> /dev/null || { warn 'Brak polaczenia z internetem!'; exit; } 
+}
+
+CheckJetpack(){
+    if ! command -v jetson_release > /dev/null 2>&1; then
+        warn "Program jetson_release nie jest zainstalowany!" 
+        exit
+    fi
+    JETPACK=$(jetson_release | grep -o 'Jetpack [^ ]*' | sed 's/\x1b\[[0-9;]*m//g')
+    [ "$JETPACK" != "Jetpack 6.0" ] && warn "Skrypt był testowany tylko na Jetpack 6.0. Na innych wersjach może nie działać prawidłowo. Dodatkowo mogą być dostepne nowsze wersje bibliotek"
+}
+
+CheckCUDA(){
+    CUDA=$(python3 -c "import json; print(json.load(open('/usr/local/cuda/version.json'))['cuda']['version'])")
+    echo $CUDA | grep "12.2.*" && success "Twoja wersja CUDA to $CUDA"
+    if echo $CUDA | grep "12.4.*" ; then
+        warn "Twoja wersja CUDA to $CUDA, zmieniam źródła bibliotek"
+        TORCHURL="https://nvidia.box.com/shared/static/zvultzsmd4iuheykxy17s4l2n91ylpl8.whl"
+        TORCHVISIONURL="https://nvidia.box.com/shared/static/u0ziu01c0kyji4zz3gxam79181nebylf.whl"
+    fi
+}
+
+CheckPython(){
+    [ -f "/bin/python3.10" ] || { warn "Skrypt wymaga interpretera pythona w wersji 3.10!"; exit; }
+}
+
+CreateVENV(){
+    VENVPATH=$HOME/$VEVNNAME
+    [ -d $VENVPATH ] &&  rm -rd $VENVPATH 
+    mkdir -p $VENVPATH
+    python3.10 -m venv $VENVPATH || exit
+    . $VENVPATH/bin/activate && success "Pomyślnie utworzono venv w lokalizacji $VENVPATH"
+}
+
+InstallUltralytics(){
+    pip install --no-cache-dir $ULTRALYTYCSREQ ultralytics[export] && success "Pomyślnie zainstalowano ultralytics!"
+}
+
+InstallTorch(){
+    set -e
+    wget -O /tmp/$TORCHNAME $TORCHURL || { warn "Błąd pobierania torch"; exit; }
+    pip install --no-cache-dir /tmp/$TORCHNAME
+    python -c "import torch;
+print(torch.__version__);
+print('CUDA available: ' + str(torch.cuda.is_available()));
+print('cuDNN version: ' + str(torch.backends.cudnn.version()));
+a = torch.cuda.FloatTensor(2).zero_();
+print('Tensor a = ' + str(a));
+b = torch.randn(2).cuda();
+print('Tensor b = ' + str(b));
+c = a + b;
+print('Tensor c = ' + str(c))"
+    success "Pomyślnie zainstalowano torch"
+    set +e
+}
+
+InstallTorchvision(){
+    set -e
+    wget -O /tmp/$TORCHVISIONNAME $TORCHVISIONURL || { warn "Błąd pobierania torchvision"; exit; }
+    pip install --no-cache-dir /tmp/$TORCHVISIONNAME
+    python -c "import torchvision;
+print(torchvision.__version__)"
+    success "Pomyślnie zainstalowano torchvision"
+    set +e
+}
+
+InstallONNX(){
+    wget -O /tmp/$ONNXNAME $ONNXURL || { warn "Błąd pobierania onnx runtime"; exit; }
+    pip install --no-cache-dir /tmp/$ONNXNAME && success "Pomyślnie zainstalowano onnx runtime"
+    pip install --no-cache-dir numpy==1.26.0 && success "Pomyślnie cofnięto wersję numpy do 1.26.0"
+}
+
+LinkTensorRT(){
+    ln -s /usr/lib/python3.10/dist-packages/tensorrt $VENVPATH/lib/python3.10/site-packages/tensorrt &&
+    success "Utworzono link symboliczny do TensorRT w venv"
+
+}
+
+ChangeOwnership(){
+    SUDO_USER_GROUP=$(id -gn $SUDO_USER)
+    chown -hR $SUDO_USER:$SUDO_USER_GROUP $VENVPATH
+    [ "$(stat -c '%U %G' $VENVPATH)" = "$SUDO_USER $SUDO_USER_GROUP" ] &&
+    success "Zmieniono właściciela venv" || { warn "Blad przy zmianie wlasciciela!"; exit; }
+}
+
+
+[ "$USER" != "root" ] && warn "Skrypt musi byc wykonywany przez roota!" && exit
+HOME=$(getent passwd $SUDO_USER | cut -d: -f6)      #$HOME uzytkownika ktory uruchomil skrypt
+
+#CheckInternet
+#CheckJetpack
+#CheckCUDA
+#CheckPython
+
+#CreateVENV
+#InstallUltralytics
+#InstallTorch
+#InstallTorchvision
+InstallONNX
+#LinkTensorRT
+#ChangeOwnership
+
+success "Pomyślnie zainstalowano YOLO na komputerze!"
+success "VENV PATH: $VENVPATH"
+
+exit
