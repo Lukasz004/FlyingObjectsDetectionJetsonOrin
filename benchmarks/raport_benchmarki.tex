@@ -1,0 +1,632 @@
+\documentclass{article}
+
+\usepackage{booktabs}
+\usepackage{polski}
+\usepackage{float}
+\usepackage{changepage}
+\usepackage{hyperref}
+\usepackage{minted}
+\usepackage{listings}
+
+\lstdefinestyle{custom}{
+    backgroundcolor=\color{white},
+    inputencoding=utf8,
+    extendedchars=\true,
+    commentstyle=\color{red},
+    keywordstyle=\color{blue},
+    breaklines=true,
+    basicstyle=\ttfamily\footnotesize,
+    tabsize=1,
+    escapechar='
+}
+\lstset{style=custom}
+
+\title{Porównanie wydajności predykcji obiektów za pomocą sieci neuronowej YOLOv11 na komputerze
+Jetson Orin z wykorzystaniem różnych frameworków}
+\author{Łukasz Jugo}
+\date{27 lipca 2025r.}
+
+\begin{document}
+    \maketitle
+    \tableofcontents
+    \newpage
+
+    \section{Używane środowisko podczas testów}
+    Do testów użyty został komputer NVIDIA Jetson AGX Orin Developer Kit z Jetpackiem 6.0 (L4T 36.3.0). 
+    Najważniejsze parametry komputera to:
+    \begin{itemize}
+        \item 64-bitowy 12-rdzeniowy procesor Arm Cortex-A78AE z 3MB pamięci cache L2 i 6MB L3 o maksymalnej
+    częstotliwości taktowania rdzeni 2.2GHz
+        \item 64GB pamięci RAM LPDDR5 
+        \item GPU w postaci 2048-rdzeniowa jednostki zgodnej z architekurą Nvidia Ampere zawierającej 64 rdzenie 
+        przeznaczone do obliczeń na tensorach o maksymalnej częstotliwość taktowania rdzeni wynoszącej 1.3GHz
+        \item 2x Deep Learning Accelerator Nvidia v2 o maksymalnej częstotliwości taktowania 1.6GHz
+        \item 1 akcelerator wizyjny PVA v2
+    \end{itemize}
+    Pełna specyfikacja jest dostępna na \href{https://www.nvidia.com/en-us/autonomous-machines/embedded-systems/jetson-orin/}{stronie NVIDII}.
+
+    Zgodnie z zaleceniami Ultralytics podczas testów \textbf{włączony był tryb maksymalnej mocy} (sudo nvpmodel -m 0) 
+    oraz \textbf{rdzenie pracowały z maksymalną częstotliwością} (sudo jetson\_clocks). Ponadto na komputerze została 
+    zainstalowana aplikacja \textbf{Jetson Stats} umożlwiiająca sprawdzanie aktualnego obciążenia komputera jak również 
+    wykorzystania jego zasobów.
+
+    YOLO zostało zainstalowane w środowisku wirtualnym za pomocą autorskiego skryptu install-yolo dostępnego na kanale 
+    Teams oraz na \href{https://github.com/Lukasz004/FlyingObjectsDetectionJetsonOrin/blob/186f753c240418a6459f841ec55013dc64197455/install-yolo}{GitHubie}.
+    Instaluje on wersje bibliotek skompilowane z myślą o Jetsonie i zainstalowanym Jetpacku L4T 36.3.0.
+    \section{Sposób testowania}
+    Do testów użyty został prosty program napisany przeze mnie w Pythonie. Edycja listy \textit{modelList} umożliwia
+    ustawienie testowanych modeli, a listy \textit{cocoList} zbioru na którym modele są testowane. Rezultaty
+    zapisywane są do pliku \textit{benchmarks.log}. Ponadto w celu oszczędności miejsca na Jetsonie skrypt 
+    automatycznie usuwa pobrane modele i inne, zbedne pliki po wykonaniu testu dla danego modelu.
+    \begin{adjustwidth}{-2cm}{-2cm}
+    \begin{lstlisting}
+yolo-benchmark.py
+    \end{lstlisting}
+    \begin{minted}{Python}
+#benchmark zainstalowego YOLO
+#jugol
+#2025
+
+#https://docs.ultralytics.com/guides/nvidia-jetson
+
+from ultralytics import YOLO
+import os
+import glob
+import shutil
+
+modelList=["yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt"]
+cocoList=["coco8.yaml", "coco128.yaml", "coco.yaml"]
+
+for c in cocoList:
+    for m in modelList:
+        # Load a YOLO11n PyTorch model
+        model = YOLO(m)
+
+        # Benchmark YOLO11n speed and accuracy on the COCO8 dataset for all all export formats
+        results = model.benchmark(data=c, imgsz=640)
+        for plik in glob.glob("yolo11*"):
+            if os.path.isfile(plik):
+                os.remove(plik)
+            elif os.path.isdir(plik):
+                shutil.rmtree(plik)
+
+    \end{minted}
+    \end{adjustwidth}
+    \section{Krótki opis testowanych formatów}
+        \subsection{\href{https://www.nvidia.com/en-us/glossary/pytorch/}{PyTorch}}
+        PyTorch to framework bazujący na bibliotece Torch napisany przez zespół Meta AI w Pythonie
+        (w odróżnieniu od swojego pierwowzoru, który został napisany w Lua) przez co jest bardzo popularny.
+        Wspiera on obliczenia z wykorzystaniem GPU, CPU jak również obliczenia równoległe. Wykorzystuje on
+        dynamiczne grafy obliczeniowe (dynamic computational graphs) co pozwala na zmianę zachowania sieci
+        podczas wykonywania programu. Jego podstawowym typem danych jest tensor, który wspiera obliczenia z wykorzystaniem GPU.
+        Ponadto jest on zintegrowany z popularnymi bibliotekami Pythona takimi jak:
+        NumPy, SciPy czy Cython. Wszystkie te cechy sprawiają, że jest on lubianym i często używanym frameworkiem do
+        szybkiego eksperymentowania oraz prototypowania. Jednakże w fazach wdrożenia i predykcji lepiej mogą sprawdzać
+        się frameworki wykorzystujące statyczne grafy obliczeniowe ze względu na łatwiejszą optymalizację, predykcję i 
+        zrównoleglenie obliczeń.
+        \subsection{\href{https://www.geeksforgeeks.org/deep-learning/what-are-torch-scripts-in-pytorch/}{TorchScript}}
+        TorchScript jest to skryptowy język będący podzbiorem Pythona zawarty w PyTorch pozwalający na przekszatałcenie
+        modelu PyTorch do statycznej, bardziej zoptymalizowanej wersji, która pozwala na uruchamianie modelu bez użycia
+        środowiska wykonawczego Pythona (np. w C++). Konwersja odbywa się przeważnie za pomocą dwóch metod: 
+        \begin{itemize}
+            \item śledzenia (tracing) - model jest uruchamiany na przykładowych danych, a wykonywane podczas działania operacje
+            są zapisywane. Metoda ta uzależnia wynikowe ścieżki przepływu sterowania od użytych danych podczas konwersji co może
+            doprowadzić do sytuacji w której przekonwertowany model nie odpowiada dokładanie modelowi wejściowemu.
+            \item przepisywania (scripting) - kod źródłowy modelu jest badany, optymalizowany i przekompilowywany do formy, która może być
+            wykonywana przez środowisko wykonwacze TorchScript. Metoda ta jest bardziej elastyczna i pozwala na oddanie
+            dynamiki kodu, jednak wymaga, aby kod źródłowy był zgodny z podzbiorem TorchScript Pythona.
+        \end{itemize}
+        Optymaliazacja oraz brak konieczności wykonywania kodu w środowisku Pythona pozwalają uruchamiać modele TorchScript
+        na urządzeniach produkcyjnych, końcowych, mobilnych jak również w chmurze. 
+        \subsection{\href{https://en.wikipedia.org/wiki/Open_Neural_Network_Exchange}{ONNX}}
+        ONNX jest to otwarty format plików służący do reprezentowania modeli uczenia maszynowego i głębokiego uczenia. Jego główną cechą 
+        jest możliwość interoperacyjności pomiędzy różnymi frameworkami wykorzystywanymi do uczenia maszynowego co pozwala np. na 
+        trenowanie modelu w jednym frameworku, a korzystania z niego w drugim. Pozwala to wykorzystać zalety różnych frameworków na
+        poszczególnych etapach tworzenia systemu. 
+        
+        Z ONNX związany jest również silnik inferencyjny ONNX Runtime, który pozwala na szybkie i
+        elastyczne uruchamianie modeli zapisanych w formacie ONNX. Wspiera on wykonywanie obliczeń na CPU, GPU, akceleratorach
+        Intela, NVIDII, AMD, itp. oraz integrację z różnymi językami programowania takimi jak Python, C++, C\# czy Java. Ponadto
+        ONNX Runtime potrafi automatycznie optymalizować model poprzez np. fuzję operacji, eliminację zbędnych obliczeń czy zastosowanie
+        technik takich jak kwantyzacja (ang. quantization - zmniejszenie precyzji liczb używanych do reprezentowania wagi i obliczeń w modelu).
+        Wszystkie te cechy powodują, że ONNX jest popularnym rozwiązaniem na urządzeniach brzegowych, w chmurze czy w środowiskach produkcyjnych.
+        \subsection{\href{https://www.ultralytics.com/glossary/tensorrt}{TensorRT}}
+        TensorRT to wysokowydajny silnik inferencyjny i środowisko wykonawcze stworzone przez NVIDIA pozwalający na zmaksymalizowanie
+        wydajności sieci neuronowych na GPU NVIDII. Do wytrenowania modelu mogą być użyte popularne frameworki takie jak PyTorch czy TensorFlow, a
+        następnie po konwersji wytrenowany model jest uruchamiany za pomocą TensorRT. Dzięki wyspecjalizowanej do jednego typu hardware'u optymalizacji
+        TensorRT pozwala na osiągnięcie lepszych rezultatów niż ONNX Runtime. Wykorzystuje on następujące techniki:
+        \begin{itemize}
+            \item optymalizacja grafów - objemuje ona m.in usuwanie nieużywanych warstw oraz łączenie warstw horyzontalnie i wertykalnie, co redukuje
+            liczbę operacji oraz zużycie pamięci
+            \item dostosowywanie precyzji - TensorRT może dokonywać predykcji również na modelach z wagami zapisanymi z mniejszą precyzją (FP16 czy INT8),
+            co pozwala na zredukowanie zużycia pamięci i wymagań związanych z wykonywaniem obliczeń przy minimalnym wpływnie na dokładność
+            \item Kernel Auto-Tuning - TensorRT zawiera obszerną bibliotekę metod obliczeniowych zoptymalizowanych pod różne GPU i podczas dokonywania 
+            obliczeń potrafi wybierać najoptymalniejszą metodę co pozwala maksymalnie wykorzystać dostępny hardware
+            \item optymalizacja zużycia pamięci przez tensory - w czasie wykonywania programów pamięć wykorzystana przez stare tensory może być wykorzystana
+            ponownie co pozwala na zmniejszenie śladu pamięciowego i zwiększenie wydajności obliczeń
+        \end{itemize}
+        W przypadku urządzeń NVIDII takich jak Jetson Orin korzystanie z TensorRT powinno być najoptymalniejszym rozwiązaniem.
+        \subsection{\href{https://www.ultralytics.com/glossary/tensorflow}{TensorFlow SavedModel}}
+        TensorFlow to otwartoźródłowa platforma służąca do uczenia maszynowego rozwijana przez zespół Google Brain. W jej skład wchodzi wiele bibliotek 
+        oraz narzędzi wspierających tworzenie i wdrażanie aplikacji opartych na uczeniu maszynowym. Obejmuje ona zarówno kwestie związane z trenowaniem
+        modeli jak również ich późniejsze wdrażanie zarówno na serwerach czy klastrach jak i urządzeniach mobilnych oraz końcowych. W początkowych wersjach
+        TensorFlow (1.x) w odróżnieniu od PyTorcha korzystał ze statycznych grafów obliczeniowych, które z jednej strony są korzystne ze względów optymalizacyjnych,
+        lecz z drugiej są mniej elastyczne dla deweloperów co ma znaczenie podczas testowania i prototypowania. W nowszych wersjach TensorFlow (2.x) wykorzystywane
+        jest domyślnie Eager Execution - tryb w którym operacje są wykonywane natychmiast tak jak ma to miejsce podczas pisania zwykłego kodu w Pythonie. Ponadto 
+        podstawowym typem danych wykorzystywanym przez TensorFlow jest tensor co wpływa pozytywnie na efektywność obliczeń. Co warto również wspomnieć TensorFlow 
+        zawiera w sobie wiele narzędzi m.in. takich jak:
+        \begin{itemize}
+            \item TensorBoard - wizualizacja metryk wykorzystywanych podczas treningu
+            \item TensorFlow Serving - wysokowydajne wystawianie modelu
+            \item TensorFlow Lite - wdrażanie i uruchamianie modeli na urządzeniach moblinych i wbudowanych (konkurencja dla MNN, NCNN)
+        \end{itemize}
+        Wszystkie te cechy czynią z TensorFlow potężne narzędzie wykorzystywane w wielu zastosowaniach.
+
+        \textbf{TensorFlow SavedModel} - zalecany format zapisu modelu zawierający zarówno architekturę modelu jak również wagi i metadane. Używany najczęściej podczas
+        wdrażania na produkcję.
+        \subsection{TensorFlow GraphDef}
+        \textbf{TensorFlow GraphDef} - niskopoziomowy format zapisu modelu reprezentujący tylko strukturę grafu obliczeniowego. Używany najczęściej do analizy lub 
+        modyfikacji grafu.
+        \subsection{\href{https://fritz.ai/alibabas-mobile-neural-network/}{MNN}}
+        MNN (Mobile Neural Network) to lekki otwartoźródłowy framework do uczenia maszynowego stworzony przez chińską firmę Alibaba, który
+        używany jest m.in w aplikacji Taobao. Jego głównym założeniem było umożliwianie uruchamiania różnych modeli na urządzeniach
+        końcowych takich jak smartfony, urządzenia IoT czy urządzenia do noszenia. Ponadto MNN dąży do jak minimalizacji zużycia energii
+        oraz pamięci co może stanowić istotną kwestię podczas wdrożenia na wymienione wcześniej urządzenia. Idea MNN zakłada, że model
+        najpierw jest trenowany za pomocą jednego ze znanych frameworków takich jak np. PyTorch, TensorFlow czy Caffe, a następnie
+        konwertowany do formatu MNN i optymalizowany. Znaczącą przewagą MNN jest to, że integracja tego frameworku do aplikacji powoduje
+        bardzo mały wzrost rozmiaru plików binarnych o ok. 400-600KB. Ponadto jak zapewnia Alibaba dzięki wykorzystaniu alogrytmu Winograda,
+        Strassena oraz implementacji kluczowych obliczeń w optymalnym kodzie assemblera MNN wykorzystuje w pełni potencjał architektury ARM,
+        a na urządzeniach Apple rozwiązanie to jest szybsze od konkurencyjnego Core ML stworzonego przez Apple. Co również ważne MNN udostępnia
+        API w Pythonie przez co jest łatwe w użyciu. 
+        
+        Framework ten wykorzystuje następujące mechanizmy optymalizujące proces uruchamiania modeli:
+        \begin{itemize}
+            \item \textbf{wczesna predykcja} (pre-inference) - korzystając z tego, że wielkość danych wejściowych w zastosowaniach IoT czy moblinych
+            jest zazwyczaj stała (używamy tej samej kamery o tej samej rozdzielczości) lub łatwo je przeskalować do standardowych wymiarów, MNN wybiera
+            najbardziej optymalny schemat z możliwych na podstawie obliczonego kosztu wszystkich dostępnych schematów. Ponadto dzięki tej właściwości
+            łatwiejsza i efektywniejsza jest alokacja pamięci jak również jej późniejsze wykorzystanie. Mechanizm ten pozwala zaoszczędzić 7-8\% czasu
+            podczas predykcji z wykorzystaniem CPU oraz 50-75\% z wykorzystaniem GPU
+            \item \textbf{optymalizacja metod obliczeniowych} (kernel optimization) - do obliczeń używane są najbardziej optymalne dla danego przypadku
+            algorytmy. Ponadto jak twierdzą badacze z Alibaby MNN jako jedyny mobilny silnik inferencyjny wykorzystuje zaawansowane algorytmu Winograda i
+            Strassena
+            \item \textbf{enkapsulacja} - wewnętrzna złożoność zarówno hardware'u i software'u jest ukryta w jednej, zunifikowanej klasie co ułatwia korzystanie
+            z MNN jak również zmniejsza zewnętrzną złożoność
+        \end{itemize}
+        \subsection{\href{https://blog.gopenai.com/yolo-models-on-ncnn-faster-or-slower-a-technical-breakdown-03d36612c921}{NCNN}}
+        NCNN to lekki inferencyjny framework stworzony przez chińską firmę Tencent przeznaczony do użytku na urządzeniach końcowych, mobilnych. 
+        W odróżnieniu od wielu innych frameworków skupia się on na optymalizacji wykonywania kodu na CPU (w szczególności opartych na architekturze ARM ze 
+        wsparciem NEON dla której jest najlepiej zoptymalizowany, a nie GPU. Jego kolejną zaletą jest niewątpliwie przenośność (obsługuje system Android, 
+        iOS jak również systemu wbudowane) i lekkość - dwa bardzo ważne aspekty w zastosowaniach mobilnych.
+
+        Jednakże pomimo zapewnień twórców wielu użytkowników zauważa problemy związane z szybkością predykcji na procesorach bez optymalizacji wykonywanych 
+        instrukcji. Co więcej optymalizacje dokonane w NCNN są najbardziej efektywne na konkretnych, specyficznych architekturach procesorów (np. ARM ze 
+        wsparciem NEON). W przypadku sieci YOLO brak wykorzystania akceleracji ze strony GPU (która w przypadku innych frameworków na Jetsonie powoduje znaczny 
+        wzrost wydajności), skomplikowanie modelu i nieefektywności w konwersji działają negatywnie na osiągane rezultaty. Ponadto w odróżnieniu od frameworków 
+        takich jak TensorRT czy ONNX Runtime NCNN nie obejmuje optymalizacji charakterystycznych dla YOLO co przerzuca na dewelopera odpowiedzialność zarówno za 
+        optymalizację modelu jak również środowiska wykonawczego.
+    \section{Wyniki uzyskanych testów}
+    Wszystkie testy zostały przeprowadzone dla \textbf{imgsz=640}.
+        \subsection{Zbiór coco8}
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&        5.4&              0.3924&                  19.88&   50.31\\
+2&             TorchScript&       10.5&              0.3912&                  11.26&   88.76\\
+3&                    ONNX&       10.2&              0.3913&                  11.19&   89.39\\
+4&       \textbf{TensorRT}&       11.9&              0.3913&                   3.99&   \textbf{250.38}\\
+5&   TensorFlow SavedModel&       25.9&              0.3912&                  63.89&   15.65\\
+6&     TensorFlow GraphDef&       10.3&              0.3912&                  63.07&   15.86\\
+7&                    MNN&        10.1&              0.3913&                  36.69&   27.25\\
+8&                   NCNN&        10.2&              0.3906&                  38.53&   25.95\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11n.pt} w testach \textbf{własnych} na zbiorze \textbf{coco8}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       18.4&              0.7526&                  87.47&  11.43\\
+2&             TorchScript&       36.5&                0.74&                  11.76&  85.05\\
+3&                    ONNX&       36.3&                0.74&                  13.94&  71.71\\
+4&       \textbf{TensorRT}&       38.1&                0.74&                   6.61&  \textbf{151.3}\\
+5&   TensorFlow SavedModel&       91.0&                0.74&                  296.7&   3.37\\
+6&     TensorFlow GraphDef&       36.4&                0.74&                 398.47&   2.51\\
+7&                    MNN&        36.2&              0.7396&                  82.44&  12.13\\
+8&                   NCNN&        36.2&               0.738&                  70.02&  14.28\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11s.pt} w testach \textbf{własnych} na zbiorze \textbf{coco8}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       38.8&              0.7598&                  77.03&  12.98\\
+2&             TorchScript&       77.3&              0.7643&                  21.16&  47.26\\
+3&                    ONNX&       76.9&              0.7643&                  23.36&  42.81\\
+4&       \textbf{TensorRT}&       78.8&              0.7641&                  12.78&  \textbf{78.22}\\
+5&   TensorFlow SavedModel&      192.7&              0.7643&                 509.31&   1.96\\
+6&     TensorFlow GraphDef&       77.1&              0.7643&                 714.62&    1.4\\
+7&                    MNN&        76.8&              0.7649&                 216.25&   4.62\\
+8&                   NCNN&        76.8&               0.765&                 203.06&   4.92\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11m.pt} w testach \textbf{własnych} na zbiorze \textbf{coco8}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       49.0&              0.7475&                  51.01&   19.6\\
+2&             TorchScript&       97.6&               0.725&                  27.06&  36.96\\
+3&                    ONNX&       97.0&               0.725&                  30.08&  33.24\\
+4&       \textbf{TensorRT}&       99.3&               0.725&                  16.68&  \textbf{59.95}\\
+5&   TensorFlow SavedModel&      243.2&               0.725&                 708.85&   1.41\\
+6&     TensorFlow GraphDef&       97.2&               0.725&                1049.52&   0.95\\
+7&                    MNN&        96.9&              0.7206&                 266.05&   3.76\\
+8&                   NCNN&        96.9&              0.7216&                 236.27&   4.23\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11l.pt} w testach \textbf{własnych} na zbiorze \textbf{coco8}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&      109.3&              0.8288&                 203.47&   4.91\\
+2&             TorchScript&      218.1&              0.8307&                  46.81&  21.36\\
+3&                    ONNX&      217.5&              0.8308&                  49.44&  20.22\\
+4&       \textbf{TensorRT}&      219.7&              0.8307&                  28.69&  \textbf{34.86}\\
+5&   TensorFlow SavedModel&      544.3&              0.8308&                1066.76&   0.94\\
+6&     TensorFlow GraphDef&      217.7&              0.8308&                1867.18&   0.54\\
+7&                     MNN&      217.3&              0.8286&                 524.85&   1.91\\
+8&                    NCNN&      217.3&              0.8277&                 340.55&   2.94\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11x.pt} w testach \textbf{własnych} na zbiorze \textbf{coco8}}
+\end{table}
+
+        \subsection{Zbiór coco128}
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&        5.4&              0.5103&                  44.55&   22.45\\
+2&             TorchScript&       10.5&              0.5086&                  11.12&   89.94\\
+3&                    ONNX&       10.2&              0.5078&                  10.92&   91.59\\
+4&       \textbf{TensorRT}&       12.1&               0.508&                   4.13&  \textbf{242.25}\\
+5&   TensorFlow SavedModel&       25.9&              0.5077&                  67.86&   14.74\\
+6&     TensorFlow GraphDef&       10.4&              0.5077&                   66.8&   14.97\\
+7&                     MNN&       10.1&              0.5059&                  36.91&   27.09\\
+8&                    NCNN&       10.2&              0.5031&                  37.48&   26.68\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11n.pt} w testach \textbf{własnych} na zbiorze \textbf{coco128}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       18.4&               0.579&                  38.94&   25.68\\
+2&             TorchScript&       36.5&              0.5783&                  11.76&   85.06\\
+3&                    ONNX&       36.3&              0.5782&                  12.83&   77.92\\
+4&       \textbf{TensorRT}&       38.3&              0.5781&                   6.57&  \textbf{152.12}\\
+5&   TensorFlow SavedModel&       91.0&              0.5782&                 137.13&    7.29\\
+6&     TensorFlow GraphDef&       36.4&              0.5782&                 138.61&    7.21\\
+7&                     MNN&       36.2&              0.5777&                  82.72&   12.09\\
+8&                    NCNN&       36.2&              0.5784&                  71.53&   13.98\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11s.pt} w testach \textbf{własnych} na zbiorze \textbf{coco128}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       38.8&              0.6267&                  38.11&  26.24\\
+2&             TorchScript&       77.3&              0.6307&                  20.87&  47.91\\
+3&                    ONNX&       76.9&              0.6305&                  23.03&  43.42\\
+4&       \textbf{TensorRT}&       78.8&              0.6306&                  12.67&   \textbf{78.9}\\
+5&   TensorFlow SavedModel&      192.7&              0.6307&                 304.76&   3.28\\
+6&     TensorFlow GraphDef&       77.1&              0.6307&                  310.0&   3.23\\
+7&                     MNN&       76.8&              0.6308&                 213.92&   4.67\\
+8&                    NCNN&       76.8&              0.6284&                 175.56&    5.7\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11m.pt} w testach \textbf{własnych} na zbiorze \textbf{coco128}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       49.0&              0.6362&                  39.77&  25.15\\
+2&             TorchScript&       97.6&              0.6399&                  27.05&  36.96\\
+3&                    ONNX&       97.0&              0.6398&                  30.22&   33.1\\
+4&       \textbf{TensorRT}&       99.5&              0.6406&                  16.23&  \textbf{61.62}\\
+5&   TensorFlow SavedModel&      243.2&              0.6409&                 404.08&   2.47\\
+6&     TensorFlow GraphDef&       97.2&              0.6409&                  413.2&   2.42\\
+7&                     MNN&       96.9&              0.6372&                 266.38&   3.75\\
+8&                    NCNN&       96.9&              0.6364&                 215.03&   4.65\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11l.pt} w testach \textbf{własnych} na zbiorze \textbf{coco128}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&      109.3&              0.7005&                  65.28&  15.32\\
+2&             TorchScript&      218.1&              0.6899&                  47.01&  21.27\\
+3&                    ONNX&      217.5&                0.69&                  49.21&  20.32\\
+4&       \textbf{TensorRT}&      219.8&              0.6904&                  28.61&  \textbf{34.95}\\
+5&   TensorFlow SavedModel&      544.3&                0.69&                  759.4&   1.32\\
+6&     TensorFlow GraphDef&      217.7&                0.69&                 776.71&   1.29\\
+7&                     MNN&      217.3&              0.6868&                 521.99&   1.92\\
+8&                    NCNN&      217.3&              0.6849&                 342.48&   2.92\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11x.pt} w testach \textbf{własnych} na zbiorze \textbf{coco128}}
+\end{table}
+        \subsection{Zbiór coco}
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&        5.4&              0.3924&                  19.88&   50.31\\
+2&             TorchScript&       10.5&              0.3912&                  11.26&   88.76\\
+3&                    ONNX&       10.2&              0.3913&                  11.19&   89.39\\
+4&       \textbf{TensorRT}&       11.9&              0.3913&                   3.99&  \textbf{250.38}\\
+5&   TensorFlow SavedModel&       25.9&              0.3912&                  63.89&   15.65\\
+6&     TensorFlow GraphDef&       10.3&              0.3912&                  63.07&   15.86\\
+7&                     MNN&       10.1&              0.3913&                  36.69&   27.25\\
+8&                    NCNN&       10.2&              0.3906&                  38.53&   25.95\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11n.pt} w testach \textbf{własnych} na zbiorze \textbf{coco}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       18.4&              0.4683&                  20.53&    48.7\\
+2&             TorchScript&       36.5&              0.4651&                  11.98&   83.44\\
+3&                    ONNX&       36.3&              0.4651&                  12.93&   77.35\\
+4&       \textbf{TensorRT}&       38.2&              0.4652&                   6.53&  \textbf{153.21}\\
+5&   TensorFlow SavedModel&       91.0&              0.4652&                 132.29&    7.56\\
+6&     TensorFlow GraphDef&       36.4&              0.4652&                  130.4&    7.67\\
+7&                     MNN&       36.2&              0.4644&                  82.98&   12.05\\
+8&                    NCNN&       36.2&               0.465&                  72.69&   13.76\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11s.pt} w testach \textbf{własnych} na zbiorze \textbf{coco}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       38.8&              0.5154&                  25.39&  39.38\\
+2&             TorchScript&       77.3&              0.5129&                  21.07&  47.47\\
+3&                    ONNX&       76.9&              0.5129&                  23.09&  43.31\\
+4&       \textbf{TensorRT}&       78.9&              0.5128&                  12.77&  \textbf{78.32}\\
+5&   TensorFlow SavedModel&      192.7&              0.5129&                 301.39&   3.32\\
+6&     TensorFlow GraphDef&       77.1&              0.5129&                 299.77&   3.34\\
+7&                     MNN&       76.8&              0.5127&                 214.15&   4.67\\
+8&                    NCNN&       76.8&              0.5126&                 169.66&   5.89\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11m.pt} w testach \textbf{własnych} na zbiorze \textbf{coco}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       49.0&              0.5338&                  36.85&  27.14\\
+2&             TorchScript&       97.6&               0.532&                  27.18&  36.79\\
+3&                    ONNX&       97.0&              0.5321&                  29.78&  33.58\\
+4&       \textbf{TensorRT}&       99.5&               0.532&                  16.35&  \textbf{61.14}\\
+5&   TensorFlow SavedModel&      243.2&              0.5321&                 398.01&   2.51\\
+6&     TensorFlow GraphDef&       97.2&              0.5321&                 395.88&   2.53\\
+7&                     MNN&       96.9&              0.5318&                 266.46&   3.75\\
+8&                    NCNN&       96.9&              0.5316&                 217.63&   4.59\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11l.pt} w testach \textbf{własnych} na zbiorze \textbf{coco}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&      109.3&              0.5487&                  41.99&  23.81\\
+2&             TorchScript&      218.1&              0.5462&                  47.19&  21.19\\
+3&                    ONNX&      217.5&              0.5462&                  49.05&  20.39\\
+4&       \textbf{TensorRT}&      219.7&              0.5462&                  28.58&  \textbf{34.99}\\
+5&   TensorFlow SavedModel&      544.3&              0.5462&                  756.6&   1.32\\
+6&     TensorFlow GraphDef&      217.7&              0.5462&                 753.58&   1.33\\
+7&                     MNN&      217.3&               0.546&                 522.07&   1.92\\
+8&                    NCNN&      217.3&              0.5457&                 338.72&   2.95\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11x.pt} w testach \textbf{własnych} na zbiorze \textbf{coco}}
+\end{table}
+
+    \section{Porównanie przeprowadzonych testów z testami zewnętrznymi}
+    Testy zostały zaczerpnięte ze \href{https://docs.ultralytics.com/guides/nvidia-jetson/#detailed-comparison-tables}{strony Ultralytics}.\\
+    Według autorów w ramach testów został użyty zbiór \textbf{coco128}.\\
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&        5.4&              0.5101&                   9.40&   106.38\\
+2&             TorchScript&       10.5&              0.5083&                  11.00&    90.91\\
+3&                    ONNX&       10.2&              0.5077&                  48.32&    20.70\\
+4&\textbf{TensorRT (FP32)}&       12.0&              0.5085&                   3.93&   \textbf{254.45}\\
+5&   TensorFlow SavedModel&       25.9&              0.5077&                  66.87&    14.95\\
+6&     TensorFlow GraphDef&       10.3&              0.5077&                  65.68&    15.23\\
+7&                     MNN&       10.1&              0.5059&                  36.33&    27.52\\
+8&                    NCNN&       10.2&              0.5031&                  28.51&    35.07\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11n.pt} w testach \textbf{Ultralytics} na zbiorze \textbf{coco128}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       18.4&              0.5783&                  12.10&    82.64\\
+2&             TorchScript&       36.5&              0.5782&                  11.01&    90.83\\
+3&                    ONNX&       36.3&              0.5782&                 107.54&     9.30\\
+4&\textbf{TensorRT (FP32)}&       38.2&              0.5781&                   6.52&   \textbf{153.37}\\
+5&   TensorFlow SavedModel&       91.0&              0.5782&                 132.73&     7.53\\
+6&     TensorFlow GraphDef&       36.4&              0.5782&                 134.96&     7.41\\
+7&                     MNN&       36.2&              0.5777&                  82.35&    12.14\\
+8&                    NCNN&       36.2&              0.5784&                  56.07&    17.83\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11s.pt} w testach \textbf{Ultralytics} na zbiorze \textbf{coco128}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       38.8&              0.6265&                  22.20&  45.05\\
+2&             TorchScript&       77.3&              0.6307&                  21.47&  46.58\\
+3&                    ONNX&       76.9&              0.6307&                 270.89&   3.69\\
+4&\textbf{TensorRT (FP32)}&       78.8&              0.6306&                  12.53&  \textbf{79.81}\\
+5&   TensorFlow SavedModel&      192.7&              0.6307&                 299.95&   3.33\\
+6&     TensorFlow GraphDef&       77.1&              0.6307&                 310.58&   3.22\\
+7&                     MNN&       76.8&              0.6308&                 213.56&   4.68\\
+8&                    NCNN&       76.8&              0.6284&                 141.18&   7.08\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11m.pt} w testach \textbf{Ultralytics} na zbiorze \textbf{coco128}}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&       49.0&              0.6364&                  27.70&  36.10\\
+2&             TorchScript&       97.6&              0.6399&                  27.94&  35.79\\
+3&                    ONNX&       97.0&              0.6409&                 345.47&   2.89\\
+4&\textbf{TensorRT (FP32)}&       99.1&              0.6406&                  16.11&  \textbf{62.07}\\
+5&   TensorFlow SavedModel&      243.1&              0.6409&                 390.78&   2.56\\
+6&     TensorFlow GraphDef&       97.2&              0.6409&                 398.76&   2.51\\
+7&                     MNN&       96.9&              0.6372&                 265.46&   3.77\\
+8&                    NCNN&       96.9&              0.6364&                 179.68&   5.57\\
+\midrule
+\end{tabular}
+\caption{Model \textbf{yolo11l.pt} w testach \textbf{Ultralytics} na zbiorze \textbf{coco128}}
+\end{adjustwidth}
+\end{table}
+
+\begin{table}[H]
+\begin{adjustwidth}{-2.5cm}{-2.5cm}
+\begin{tabular}{l|c|c|c|c|r}
+\toprule
+& \textbf{Format} & \textbf{Size (MB)}& \textbf{metrics/mAP50-95(B)} & \textbf{Inference time (ms/im)} & \textbf{FPS}\\
+\bottomrule
+1&                 PyTorch&      109.3&              0.7005&                  44.40&  22.52\\
+2&             TorchScript&      218.1&              0.6898&                  47.49&  21.06\\
+3&                    ONNX&      217.5&              0.6900&                 682.98&   1.46\\
+4&\textbf{TensorRT (FP32)}&      219.6&              0.6904&                  28.50&  \textbf{35.09}\\
+5&   TensorFlow SavedModel&      544.3&              0.6900&                 749.85&   1.33\\
+6&     TensorFlow GraphDef&      217.7&              0.6900&                 753.86&   1.33\\
+7&                     MNN&      217.3&              0.6868&                 519.77&   1.92\\
+8&                    NCNN&      217.3&              0.6849&                 298.58&   3.35\\
+\midrule
+\end{tabular}
+\end{adjustwidth}
+\caption{Model \textbf{yolo11x.pt} w testach \textbf{Ultralytics} na zbiorze \textbf{coco128}}
+\end{table}
+
+    \section{Wnioski}
+    Jak pokazały przeprowadzone benchmarki najbardziej efektywnym frameworkiem do pracy na Jetsonie jest TensorRT. W przypadku
+    wariantu n osiągnięto ok. 250FPS, a w przypadku wariantu s ok. 150FPS co powinno pozwolić na efektywne przetwarzanie obrazów
+    o wysokiej rozdzielczości (4K) w czasie rzeczywistym poprzez podział na mniejsze kawałki. 
+    
+    Do testów TensorRT został wykorzystany model z precyzją wag FP32. Skorzystanie z precyzji FP16 czy INT8 powinnno jeszcze 
+    bardziej poprawić uzyskane rezultaty. Otwartym pytaniem pozostaje to jak taka zmiana wpłynęłaby na dokładność predykcji. 
+    
+    W przypadku wykrywania obiektów latających, które ze względu na swoją odległość są dosyć małe w kamerze, bardzo ważną kwestią
+    jest odpowiednie przetwarzanie uzyskiwanych obrazów. Najbardziej dokładnym rozwiązaniem wydaje się dzielenie obrazu o
+    dużej rozdzielczości na mniejsze części i dokonywanie predykcji w wydzielonych kawałkach. Problem ten zostanie z pewnością przeze
+    mnie zbadany tak, aby wybrać najbardziej korzystne rozwiązanie. O wynikach poinformuję w osobnym raporcie.
+
+    Pomimo zainstalowania bibliotek za pomocą autorskiego skryptu uwzględniającego wersje skompilowane na Jetsona dla PyTorcha
+    nie udało mi się osiągnąć wydajności uzyskanej w testach przeprowadzonych przez Ultralytics. Z drugiej strony ONNX w moim 
+    przypadku wypadł o wiele lepiej niż we wcześniej wspomnianych testach osiągając podobne rezultaty do Torchscripta. Jednakże
+    TensorRT w porównaniu do innych frameworków wypada znacząco lepiej osiągając dla niektórych wariantów YOLO kilkukronie mniejszy
+    czas inferencji, dlatego w dalszej części projektu ten framework będzie używany podczas uruchamiania YOLO.
+\end{document}
