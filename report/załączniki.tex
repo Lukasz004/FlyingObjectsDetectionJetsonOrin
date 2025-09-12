@@ -1,0 +1,754 @@
+\appendix
+%Rozdziały Załączniki i Dodatek A będą na jednej stronie
+\let\cleardoublepage\relax
+\chapter*{Załączniki}
+\addcontentsline{toc}{chapter}{Załączniki}
+
+\let\cleardoublepage\clearpage
+% Kazdy następny Dodatek będzie od nowej strony
+
+
+
+
+% Początek dodatku z kodem źródłowym — bez nagłówków i numerów stron
+% TO OSTATNI DODATEK W SPRAWOZDANIU
+
+\cleardoublepage
+\pagestyle{empty} % Brak numerów i nagłówków
+\chapter{Kod źródłowy}  
+\thispagestyle{empty}   % Brak numeru na stronie tytułowej rozdziału
+
+%od tego miejsca wyłącza numerowanie i ramkę we fragmentach kodu
+\lstset{
+    numbers=none,        % <--- wyłącza numerowanie wierszy
+    frame=none,          % <--- usuwa ramkę
+}
+
+\section{small\_videos\_yolo.py}
+Jeden z głównych programów, który implementuje specjalny algorytm do wykrywania małych obiektów .
+\begin{lstlisting}[language=Python]
+import cv2 as cv
+from dataclasses import dataclass
+import numpy as np
+from ultralytics import YOLO
+import time
+from queue import Queue, Full, Empty
+import threading
+import argparse
+
+
+#-----------------------------------------------------------------------------
+#------------------------------dataclasses------------------------------------
+#-----------------------------------------------------------------------------
+@dataclass
+class RegionOfInterest:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    Confidence: float
+    YOLOClass: str 
+
+@dataclass
+class VideoInfo:
+    videoHeight: int
+    videoWidth: int
+    numberOfLevels: int
+    yoloInputSize:int
+    overleap: int
+    blockShift: int
+    numberOfHeightBlocks: list[int]
+    numberOfWidthBlocks: list[int]
+
+#-----------------------------------------------------------------------------
+#--------------------------------functions------------------------------------
+#-----------------------------------------------------------------------------
+def promote_globals(func):
+    def wrapper(*args, **kwargs):
+        names = func.__code__.co_varnames[:func.__code__.co_argcount]
+        globals().update(dict(zip(names, args)))
+        globals().update(kwargs)
+        return func(*args, **kwargs)
+    return wrapper
+
+def calcIoU(region1, region2):
+    ix1 = np.maximum(region1.x1, region2.x1)
+    iy1 = np.maximum(region1.y1, region2.y1)
+    ix2 = np.minimum(region1.x2, region2.x2)
+    iy2 = np.minimum(region1.y2, region2.y2)
+
+    intersectionArea = (ix2-ix1) * (iy2-iy1)
+
+    region1Area = (region1.x2 - region1.x1) * (region1.y2 - region1.y1)
+    region2Area = (region2.x2 - region2.x1) * (region2.y2 - region2.y1)
+
+    iou = intersectionArea / (region1Area + region2Area - intersectionArea)
+    return iou
+
+def mergePredictions(prediction, tableOfPredicitons, actualLevel):
+    merged = False
+    if actualLevel > 0:
+        for l in range(actualLevel):
+            for i, p in enumerate(tableOfPredicitons[l]): 
+                iou = calcIoU(p, prediction)
+                if iou > 0.5:
+                    merged = True
+                    if p.Confidence > prediction.Confidence:
+                        mergedClass = p.YOLOClass
+                    else:
+                        mergedClass = prediction.YOLOClass
+                        
+                    tableOfPredicitons[l][i] = RegionOfInterest(
+                        x1=np.minimum(p.x1, prediction.x1),
+                        x2=np.maximum(p.x2, prediction.x2),
+                        y1=np.minimum(p.y1, prediction.y1),
+                        y2=np.maximum(p.y2, prediction.y2),
+                        Confidence=np.maximum(p.Confidence, prediction.Confidence),
+                        YOLOClass=mergedClass
+                    )
+    if not merged:
+        tableOfPredicitons[actualLevel].append(prediction)
+
+
+def eliminateDoubledPredictions(tableOfPredictions):
+    for level in range(len(tableOfPredictions)):
+        resultTable = []
+        for prediction in tableOfPredictions[level]:
+            keep = True
+            for compared in tableOfPredictions[level]:
+                if compared == prediction:
+                    break
+                if compared.YOLOClass == prediction.YOLOClass:
+                    iou = calcIoU(compared, prediction)
+                    if iou > 0.2:
+                        if compared.Confidence > prediction.Confidence:
+                            prediction.Confidence = compared.Confidence
+                        keep = False
+                        break
+            if keep:
+                resultTable.append(prediction)
+        tableOfPredictions[level] = resultTable
+
+
+def showPredictions(outputFile=None):
+    while True:
+        if v or onlyfps:
+            startTime = time.time()
+        tableOfPredictions, frame = queueBC.get()
+        if tableOfPredictions is None or frame is None:
+            break
+        poziom = 0
+        for level in tableOfPredictions:
+            for p in level:
+                if v:
+                    print(p,'\n', level, '\n\n')
+                cv.rectangle(frame, (p.x1,p.y1), (p.x2, p.y2), (0,0,255), thickness=1)
+            poziom += 1
+        if outputFile is None and not onlyfps:
+            cv.imshow(f"YOLO {threading.get_ident()}", frame)
+        elif not onlyfps:
+            outputFile.write(frame)
+        if v or onlyfps:
+            print(f"FPS {threading.get_ident()}: {1/(time.time()-startTime)}")
+
+def showRadar(tableOfPredictions, originalFrame, multiplier, outputFile=None):
+    poziom = 0
+    radius = 5
+    frame = np.zeros((int(originalFrame.shape[0]*multiplier), 
+                  int(originalFrame.shape[1]*multiplier), 
+                  3), dtype=np.uint8)
+    for level in tableOfPredictions:
+       for p in level:
+            x = int((0.5*p.x1+0.5*p.x2)*multiplier)
+            y = int((0.5*p.y1+0.5*p.y2)*multiplier)
+    cv.circle(frame, (x, y), radius, (0,0,255), -1)
+    if outputFile is None:
+        cv.imshow('YOLO', frame)
+    else:
+        outputFile.write(frame)
+
+def prepareImagePyramidGPU(numberOfLevels,initFrame):
+    imagePyramid = []
+    frame = initFrame
+    for i in range(numberOfLevels):
+        if i == 0:
+            imagePyramid.insert(i+1, frame)
+            continue
+        new_x = frame.shape[1] // 2
+        new_y = frame.shape[0] // 2
+        gpu_frame = cv.cuda_GpuMat()
+        gpu_frame.upload(frame)
+        gpu_resized = cv.cuda.resize(gpu_frame, (new_x, new_y))
+        gaussian_filter = cv.cuda.createGaussianFilter(
+            srcType=gpu_resized.type(),
+            dstType=gpu_resized.type(),
+            ksize=(3, 3),
+            sigma1=0
+        )
+        gpu_blurred = gaussian_filter.apply(gpu_resized)
+        frame = gpu_blurred.download()
+        imagePyramid.insert(i+1, frame)
+    return imagePyramid
+
+def prepareImagePyramidCPU(numberOfLevels, initFrame):
+    imagePyramid = []
+    frame = initFrame
+    for i in range(numberOfLevels):
+        if i == 0:
+            imagePyramid.insert(i + 1, frame)
+            continue
+        tr = cv.GaussianBlur(frame, (3, 3), cv.BORDER_DEFAULT)
+        tr = cv.resize(tr, (tr.shape[1] // 2, tr.shape[0] // 2), interpolation=cv.INTER_CUBIC)
+        frame = tr
+        imagePyramid.insert(i + 1, frame)
+    return imagePyramid
+
+def cutIntoBlocks(numberOfLevels, numberOfWidthBlocks, numberOfHeightBlocks, yoloInputSize, blockShift, imagePyramid):
+    blocks = []
+    blocks_data = []
+    for level in range(numberOfLevels):
+        k = 0
+        for i in range(numberOfWidthBlocks[level]):
+            for j in range(numberOfHeightBlocks[level]):
+                xbase = yoloInputSize*i - i*blockShift
+                ybase = yoloInputSize*j - j*blockShift
+                x_end = min(xbase + yoloInputSize, imagePyramid[level].shape[1])
+                y_end = min(ybase + yoloInputSize, imagePyramid[level].shape[0])
+                blockFrame = imagePyramid[level][ybase:y_end, xbase:x_end]
+                k += 1
+                blocks.append(blockFrame)
+                blocks_data.append((xbase, ybase, level))
+    return blocks, blocks_data
+
+def predict(max_batch_size, videoInfo):
+    model = YOLO(modelPath)
+    while True:
+        blocks, blocks_data, frame = queueAB.get()
+        if blocks is None or blocks_data is None or frame is None:
+            queueBC.put((None, None))
+            break
+
+        predictions = [[] for level in range(videoInfo.numberOfLevels)]
+        #predykcja tylko klasy airplane
+        results = []
+        for i in range(0, len(blocks), max_batch_size):
+            batch = blocks[i:i+max_batch_size]
+            results += model(
+                batch, 
+                imgsz=videoInfo.yoloInputSize, 
+                #classes=[4], 
+                conf=0.45, 
+                verbose=False)
+
+        for data, result in zip(blocks_data, results):
+            xbase, ybase, level = data
+            boxes = result.boxes
+            for box in boxes:
+                x1, y1, x2, y2 = box.xyxy[0].tolist()
+                YOLOClass = model.names[int(box.cls[0].item())]
+                conf = float(box.conf[0].item())
+                prediction = RegionOfInterest(
+                x1=int((x1+xbase)*pow(2,level)),
+                y1=int((y1+ybase)*pow(2,level)),
+                x2=int((x2+xbase)*pow(2,level)),
+                y2=int((y2+ybase)*pow(2,level)),
+                Confidence=conf,
+                YOLOClass=YOLOClass
+                )
+                mergePredictions(prediction=prediction, tableOfPredicitons=predictions, actualLevel=level)
+        eliminateDoubledPredictions(predictions)
+        queueBC.put((predictions, frame))        
+
+def collectFrame():
+    success, frame = capture.read()
+    return success, frame
+
+def initMethod():
+    success, frame = collectFrame()
+    if not success:
+        exit
+    videoHeight = frame.shape[0]
+    videoWidth = frame.shape[1]
+    out = None
+    if tofile is not None:
+        fps = 30
+        fourcc = cv.VideoWriter_fourcc(*'mp4v')
+        out = cv.VideoWriter(tofile, fourcc, fps, (videoWidth, videoHeight))
+
+    if v:
+        print('Parametry obrazu:')
+        print('Szerokosc:', videoWidth)
+        print('Wysokosc:', videoHeight, '\n')
+
+    yoloInputSize = 1280
+    if v:
+        print('Parametry YOLO:')
+        print('Rozmiar:', yoloInputSize, '\n')
+
+    numberOfLevels = round(max(videoHeight, videoWidth) / yoloInputSize -1)
+    overleap = 50 #in %
+    blockShift = overleap * yoloInputSize // 100
+    numberOfHeightBlocks = []
+    numberOfWidthBlocks = []
+    for i in range(numberOfLevels):
+        res = (videoHeight / (i + 1) - yoloInputSize) / blockShift + 1
+        if int(res) == 0:
+            numberOfHeightBlocks.append(1)
+        else:
+            numberOfHeightBlocks.append(int(res))
+        res = (videoWidth / (i + 1) - yoloInputSize) / blockShift + 1
+        if int(res) == 0:
+            numberOfWidthBlocks.append()
+        else:
+            numberOfWidthBlocks.append(int(res))
+    if v:
+        print('Parametry metody:')
+        print('Liczba poziomów piramidy:',numberOfLevels, '\n')
+        print('Overleap:', overleap, '%')
+        print('Przesuniecie blokowe (w pikselach):', blockShift)
+        print('Liczba bloków na poszczególnych poziomach piramidy:(wysokosc)', numberOfHeightBlocks)
+        print('Liczba bloków na poszczególnych poziomach piramidy(szerokosc)', numberOfWidthBlocks, '\n')
+
+    return frame, VideoInfo(
+        videoHeight,
+        videoWidth,
+        numberOfLevels,
+        yoloInputSize,
+        overleap,
+        blockShift,
+        numberOfHeightBlocks,
+        numberOfWidthBlocks
+    ), out
+
+def prepareBlocks(initFrame, videoInfo):
+    frame = initFrame
+    while True:
+        imagePyramid = prepareImagePyramidCPU(videoInfo.numberOfLevels, frame)
+        blocks, blocks_data = cutIntoBlocks(
+            videoInfo.numberOfLevels, 
+            videoInfo.numberOfWidthBlocks, 
+            videoInfo.numberOfHeightBlocks, 
+            videoInfo.yoloInputSize, 
+            videoInfo.blockShift, 
+            imagePyramid
+        )
+        
+        try:
+            queueAB.put((blocks, blocks_data, imagePyramid[0]))
+        except Full:
+            pass
+
+        success, frame = collectFrame()
+        if not success:
+            queueAB.put((None, None, None))
+            break
+
+        cv.waitKey(1)
+
+@promote_globals
+def predictFromCamera(cameraNumber, modelPath, onlyfps, radarMode, tofile, v, vv):
+    global queueAB
+    global queueBC
+    global capture
+
+    queueAB = Queue(maxsize=1)
+    queueBC = Queue(maxsize=1)
+    capture = cv.VideoCapture(cameraNumber)
+
+    frame, info, out = initMethod()
+
+    w1 = threading.Thread(target=prepareBlocks, args=(frame, info))
+    w2 = threading.Thread(target=predict, args=(16, info))
+    w3 = threading.Thread(target=showPredictions, args=(out,))
+
+    w1.start()
+    w2.start()
+    w3.start()
+
+    w1.join()
+    w2.join()
+    w3.join()
+    #if args.radarmode and not args.tofile:
+    #    showRadar(predictions, imagePyramid[0], 0.5)
+    #elif args.radarmode and args.tofile:
+    #    showRadar(predictions,imagePyramid[0], 0.5, outputFile=out)
+
+@promote_globals
+def predictFromVideo(filePath, modelPath, onlyfps, radarMode, tofile, v, vv):
+    global queueAB
+    global queueBC
+    global capture
+
+    queueAB = Queue(maxsize=1)
+    queueBC = Queue(maxsize=1)
+    capture = cv.VideoCapture(filePath)
+
+    frame, info, out = initMethod()
+
+    w1 = threading.Thread(target=prepareBlocks, args=(frame, info))
+    w2 = threading.Thread(target=predict, args=(16, info))
+    w3 = threading.Thread(target=showPredictions, args=(out,))
+
+    w1.start()
+    w2.start()
+    w3.start()
+
+    w1.join()
+    w2.join()
+    w3.join()
+    #if args.radarmode and not args.tofile:
+    #    showRadar(predictions, imagePyramid[0], 0.5)
+    #elif args.radarmode and args.tofile:
+    #    showRadar(predictions,imagePyramid[0], 0.5, outputFile=out)
+
+#-----------------------------------------------------------------------------
+#----------------------------parsing arguments--------------------------------
+#-----------------------------------------------------------------------------
+parser = argparse.ArgumentParser(description="Program do wykrywania statkow powietrznych na wideo")
+parser.add_argument("--file", nargs="*", type=str, help="Lista plików wejsciowych")
+parser.add_argument("--camera", nargs="*", type=int, help="Numery kamer")
+parser.add_argument("--v", action="store_true", help="Włącza pierwszy poziom debugowania")
+parser.add_argument("--vv", action="store_true", help="Włącza drugi poziom debugowania")
+parser.add_argument("--model", type=str, required=True, help="Używany model YOLO")
+parser.add_argument("--onlyfps", action="store_true", help="Nie wyświetla okna z predykcjami, a podaje tylko fps")
+parser.add_argument("--radarmode", action="store_true", help="Na ekranie zamiast oryginalnego wideo będzie widoczny czarny ekran z kropkami")
+parser.add_argument("--tofile",type=str,required=False, help="Umozliwia zapisanie wyjscia do pliku")
+args = parser.parse_args()
+if args.vv:
+    args.v = True
+
+#-----------------------------------------------------------------------------
+#--------------------------------main code------------------------------------
+#-----------------------------------------------------------------------------
+if args.camera is None and args.file is None:
+    raise RuntimeError('Nie podano żadnego źródła!')
+
+threads = []
+if args.camera is not None:
+    for c in args.camera:
+        t = threading.Thread(target=predictFromCamera, args=(c, args.model, args.onlyfps, args.radarmode, args.tofile, args.v, args.vv))
+        threads.append(t)
+
+if args.file is not None:
+    for f in args.file:
+        t = threading.Thread(target=predictFromCamera, args=(f, args.model, args.onlyfps, args.radarmode, args.tofile, args.v, args.vv))
+        threads.append(t)
+
+for t in threads:
+    t.start()
+
+for t in threads:
+    t.join()
+\end{lstlisting}
+
+\section{sahi\_inference.py}
+Jeden z głównych kodów wykorzystujący algorytm SAHI do dokonywania predykcji.
+\begin{lstlisting}[language=Python]
+import sahi as s
+import sahi.predict as spr
+import cv2 as cv
+import time
+from threading import Thread, get_ident
+from argparse import ArgumentParser
+
+def predictVideo(source, model_path):
+    start_time = time.time()
+    detectionModel = s.AutoDetectionModel.from_pretrained(
+        model_type='yolov11',
+        model_path=model_path,
+        confidence_threshold=0.4,
+        device = 'cuda:0'
+    )
+    cap = cv.VideoCapture(source)
+    success, frame = cap.read()
+    while success:
+        result = spr.get_sliced_prediction(
+            frame[..., ::-1],  # Convert BGR to RGB,
+            detectionModel,
+            slice_height=1280,
+            slice_width=1280,
+            overlap_height_ratio=0.5,
+            overlap_width_ratio=0.5
+        )
+        
+        object_prediction_list = result.object_prediction_list
+
+        visualization_result = spr.visualize_object_predictions(
+            image=frame,
+            object_prediction_list=result.object_prediction_list,
+            hide_labels=False,
+        )
+
+        visualized_frame = visualization_result['image']
+
+        cv.imshow('Result', visualized_frame)
+
+
+        if cv.waitKey(1) & 0xFF == ord("q"):
+            break
+
+        success, frame = cap.read()
+        print(f"FPS {get_ident()}: {1/(time.time()-start_time)}")
+    
+parser = ArgumentParser()
+parser.add_argument("--fsources", nargs="*", type=str, help="Pliki wejsciowe")
+parser.add_argument("--csources", nargs="*", type=str, help="Numery kamer")
+args = parser.parse_args()
+
+model_path = 'yolo11n.onnx'
+
+#predictVideo(input_path, model_path)
+if args.fsources is not None:
+    for input_path in args.fsources:
+        Thread(target=predictVideo, args=(input_path, model_path)).start()
+
+if args.csources is not None:
+    for input_path in args.csources:
+        Thread(target=predictVideo, args=(int(input_path), model_path)).start()
+
+time.sleep(100)
+\end{lstlisting}
+
+\section{yolo\_inference.py}
+Jeden z głównych programów, który nie dokonuje żadnego przetwarzania klatki z kamery tylko wysyła ją od razu do detektora YOLO.
+\begin{lstlisting}[language=Python]
+    import cv2 as cv
+import time
+from ultralytics import YOLO
+from threading import Thread, get_ident
+from argparse import ArgumentParser
+
+def predictVideo(source, model_path):
+    model = YOLO('yolo11n.engine')
+    cap = cv.VideoCapture(source)
+    success, frame = cap.read()
+    while success:
+        start_time = time.time()
+        results = model(frame, verbose=False)
+        annotated_frame = results[0].plot()
+
+        height, width = annotated_frame.shape[:2]
+        resized = cv.resize(annotated_frame, (width // 3, height // 3))
+
+        #cv.namedWindow(f"{get_ident()}", cv.WINDOW_NORMAL)
+        cv.imshow(f"{get_ident()}", resized)
+
+        if cv.waitKey(1) & 0xFF == ord("q"):
+            break
+
+        success, frame = cap.read()
+        print(f"FPS {get_ident()}: {1/(time.time()-start_time)}")
+    
+parser = ArgumentParser()
+parser.add_argument("--fsources", nargs="*", type=str, help="Pliki wejsciowe")
+parser.add_argument("--csources", nargs="*", type=str, help="Numery kamer")
+parser.add_argument("--model", type=str, required=True, help="Uzywany model YOLO")
+args = parser.parse_args()
+
+model_path = args.model
+
+threads = []
+if args.fsources is not None:
+    for input_path in args.fsources:
+        t = Thread(target=predictVideo, args=(input_path, model_path)).start()
+        threads.append(t)
+
+if args.csources is not None:
+    for input_path in args.csources:
+        t = Thread(target=predictVideo, args=(int(input_path), model_path)).start()
+        threads.append(t)
+
+for t in threads:
+    t.join()
+\end{lstlisting}
+
+\section{yolo-benchmark.py}
+Program służący do benchmarkowania sieci YOLO na danej maszynie.
+\begin{lstlisting}[language=Python]
+#benchmark zainstalowego YOLO
+#jugol
+#2025
+
+#https://docs.ultralytics.com/guides/nvidia-jetson/#best-practices-when-using-nvidia-jetson
+
+from ultralytics import YOLO
+
+modelList=["yolo11n.pt", "yolo11s.pt", "yolo11m.pt", "yolo11l.pt", "yolo11x.pt"]
+#cocoList=["coco8.yaml", "coco128.yaml", "coco.yaml"]
+cocoList=["coco.yaml"]
+
+for c in cocoList:
+    for m in modelList:
+        # Load a YOLO11n PyTorch model
+        model = YOLO(m)
+
+        # Benchmark YOLO11n speed and accuracy on the COCO8 dataset for all all export formats
+        results = model.benchmark(data=c, imgsz=640)
+
+\end{lstlisting}
+
+\section{install-yolo}
+Skrypt powłoki /bin/sh służący do instalacji YOLO w środowisku wirtualnym
+\begin{lstlisting}[language=bash]
+#!/bin/sh
+#skrypt instalujacy YOLO na komputerze Jetson Orin
+#jugol
+#2025
+
+VEVNNAME=YOLO
+
+#https://forums.developer.nvidia.com/t/pytorch-for-jetson/72048
+#standardowo linki dla CUDA 12.2 ale CheckCUDA może to zmienić dla CUDA 12.4
+TORCHURL="https://nvidia.box.com/shared/static/mp164asf3sceb570wvjsrezk1p4ftj8t.whl"
+TORCHNAME="torch-2.3.0-cp310-cp310-linux_aarch64.whl"
+TORCHVISIONURL="https://nvidia.box.com/shared/static/xpr06qe6ql3l6rj22cu3c45tz1wzi36p.whl"
+TORCHVISIONNAME="torchvision-0.18.0a0+6043bc2-cp310-cp310-linux_aarch64.whl"
+
+#https://www.elinux.org/Jetson_Zoo#ONNX_Runtime
+ONNXURL="https://nvidia.box.com/shared/static/6l0u97rj80ifwkk8rqbzj1try89fk26z.whl"
+ONNXNAME="onnxruntime_gpu-1.19.0-cp310-cp310-linux_aarch64.whl"
+
+#zaleznosci do ultralytics przyspieszajace instalacje
+ULTRALYTYCSREQ="pyparsing==3.1.1 protobuf==3.20.3 tensorflow==2.19.0 sympy==1.13.3 packaging==24.2 opt_einsum==3.4.0 libclang==18.1.1 keras==3.9.2 joblib==1.4.2"
+
+warn () { echo "\e[33m$*\e[m" >&2 ; }
+success () { echo "\e[32m$*\e[m" ; }
+
+#set -e
+
+CheckInternet(){
+    ping -qc5 8.8.8.8 >> /dev/null || { warn 'Brak polaczenia z internetem!'; exit; } 
+}
+
+CheckJetpack(){
+    if ! command -v jetson_release > /dev/null 2>&1; then
+        warn "Program jetson_release nie jest zainstalowany!" 
+        exit
+    fi
+    JETPACK=$(jetson_release | grep -o 'Jetpack [^ ]*' | sed 's/\x1b\[[0-9;]*m//g')
+    [ "$JETPACK" != "Jetpack 6.0" ] && warn "Skrypt był testowany tylko na Jetpack 6.0. Na innych wersjach może nie działać prawidłowo. Dodatkowo mogą być dostepne nowsze wersje bibliotek"
+}
+
+CheckCUDA(){
+    CUDA=$(python3 -c "import json; print(json.load(open('/usr/local/cuda/version.json'))['cuda']['version'])")
+    echo $CUDA | grep "12.2.*" && success "Twoja wersja CUDA to $CUDA"
+    if echo $CUDA | grep "12.4.*" ; then
+        warn "Twoja wersja CUDA to $CUDA, zmieniam źródła bibliotek"
+        TORCHURL="https://nvidia.box.com/shared/static/zvultzsmd4iuheykxy17s4l2n91ylpl8.whl"
+        TORCHVISIONURL="https://nvidia.box.com/shared/static/u0ziu01c0kyji4zz3gxam79181nebylf.whl"
+    fi
+}
+
+CheckPython(){
+    [ -f "/bin/python3.10" ] || { warn "Skrypt wymaga interpretera pythona w wersji 3.10!"; exit; }
+}
+
+CreateVENV(){
+    VENVPATH=$HOME/$VEVNNAME
+    [ -d $VENVPATH ] &&  rm -rd $VENVPATH 
+    mkdir -p $VENVPATH
+    python3.10 -m venv $VENVPATH || exit
+    . $VENVPATH/bin/activate && success "Pomyślnie utworzono venv w lokalizacji $VENVPATH"
+}
+
+InstallUltralytics(){
+    pip install --no-cache-dir $ULTRALYTYCSREQ ultralytics[export] && success "Pomyślnie zainstalowano ultralytics!"
+}
+
+InstallTorch(){
+    set -e
+    wget -O /tmp/$TORCHNAME $TORCHURL || { warn "Błąd pobierania torch"; exit; }
+    pip install --no-cache-dir /tmp/$TORCHNAME
+    python -c "import torch;
+print(torch.__version__);
+print('CUDA available: ' + str(torch.cuda.is_available()));
+print('cuDNN version: ' + str(torch.backends.cudnn.version()));
+a = torch.cuda.FloatTensor(2).zero_();
+print('Tensor a = ' + str(a));
+b = torch.randn(2).cuda();
+print('Tensor b = ' + str(b));
+c = a + b;
+print('Tensor c = ' + str(c))"
+    success "Pomyślnie zainstalowano torch"
+    set +e
+}
+
+InstallTorchvision(){
+    set -e
+    wget -O /tmp/$TORCHVISIONNAME $TORCHVISIONURL || { warn "Błąd pobierania torchvision"; exit; }
+    pip install --no-cache-dir /tmp/$TORCHVISIONNAME
+    python -c "import torchvision;
+print(torchvision.__version__)"
+    success "Pomyślnie zainstalowano torchvision"
+    set +e
+}
+
+InstallONNX(){
+    wget -O /tmp/$ONNXNAME $ONNXURL || { warn "Błąd pobierania onnx runtime"; exit; }
+    pip install --no-cache-dir /tmp/$ONNXNAME && success "Pomyślnie zainstalowano onnx runtime"
+    pip install --no-cache-dir numpy==1.26.0 && success "Pomyślnie cofnięto wersję numpy do 1.26.0"
+}
+
+LinkTensorRT(){
+    ln -s /usr/lib/python3.10/dist-packages/tensorrt $VENVPATH/lib/python3.10/site-packages/tensorrt &&
+    success "Utworzono link symboliczny do TensorRT w venv"
+
+}
+
+ChangeOwnership(){
+    SUDO_USER_GROUP=$(id -gn $SUDO_USER)
+    chown -hR $SUDO_USER:$SUDO_USER_GROUP $VENVPATH
+    [ "$(stat -c '%U %G' $VENVPATH)" = "$SUDO_USER $SUDO_USER_GROUP" ] &&
+    success "Zmieniono właściciela venv" || { warn "Blad przy zmianie wlasciciela!"; exit; }
+}
+
+
+[ "$USER" != "root" ] && warn "Skrypt musi byc wykonywany przez roota!" && exit
+HOME=$(getent passwd $SUDO_USER | cut -d: -f6)      #$HOME uzytkownika ktory uruchomil skrypt
+
+#CheckInternet
+#CheckJetpack
+#CheckCUDA
+#CheckPython
+
+#CreateVENV
+#InstallUltralytics
+#InstallTorch
+#InstallTorchvision
+InstallONNX
+#LinkTensorRT
+#ChangeOwnership
+
+success "Pomyślnie zainstalowano YOLO na komputerze!"
+success "VENV PATH: $VENVPATH"
+
+exit
+\end{lstlisting}
+
+\section{start-server.py}
+Mini program uruchamiający YOLO w formie hostowanego API.
+\begin{lstlisting}[language=Python]
+from fastapi import FastAPI, File, UploadFile
+import cv2
+import numpy as np
+from ultralytics import YOLO
+app = FastAPI()
+model = YOLO("yolov8n.pt")
+
+@app.get("/")
+async def read_root():
+    return {"message": "This is yolo sever :)"}
+
+@app.post("/detect/")
+async def detect_objects(file: UploadFile):
+    # Process the uploaded image for object detection
+    image_bytes = await file.read()
+    image = np.frombuffer(image_bytes, dtype=np.uint8)
+    image = cv2.imdecode(image, cv2.IMREAD_COLOR)
+
+    # Perform object detection with YOLOv8
+    detections = model.predict(image)
+
+    return {"detections": detections[0].to_json()}
+    
+\end{lstlisting}

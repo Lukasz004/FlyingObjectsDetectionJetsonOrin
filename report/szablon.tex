@@ -1,0 +1,51 @@
+
+
+%Szablon sprawozdania autorstwa Witolda Czajewskiego, zrobiony z wykorzystaniem szablonu pracy dyplomowej autorstwa Łukasza Makowskiego 
+%Wersja 1.0 z 22.06.2025
+%Ewentualne błędy proszę zgłaszać do mnie przez MS Teams
+
+\documentclass[typ=ind]{sprawozdanie} 
+% typ=[ind|zesp]
+%  * ind - projekt indywidualny
+%  * zesp - projekt zespołowy
+
+\semestr{4}
+\stopien{I}
+\kierunek{Informatyka Stosowana}
+\tytul{Detekcja obiektów latających z wykorzystaniem mikrokomputera Jetson Orin}
+\tytulangielski{Flying objects detection using Jetson Orin}
+%tu można zmieniać wielkość rysunku tytułowego
+%żeby zmieścili się wszyscy autorzy 
+\logo{\includegraphics[width=.8\textwidth]{rysunki/okładka.jpeg}}
+
+\autorA{Łukasz Jugo, lukasz.jugo.stud@pw.edu.pl}
+\autorB{}
+\autorC{}
+\autorD{}
+\autorE{}
+\autorF{}
+\promotor{dr inż. Witold Czajewski}
+\longdate{2077-07-27}
+
+
+% Streszczenie pracy i abstract.
+\streszczeniepracy{
+    
+Celem projektu było zaprojektowanie i implementacja systemu rozpoznającego statki powietrzne na obrazach z 4 kamer 
+podłączonych do mikrokomputera Jetson Orin. Zadanie to obejmowało konfigurację środowiska na komputerze Jetson Orin
+(w tym instalację i optymalizację OpenCV i YOLO), zebranie i opracowanie danych potrzebnych do testowania sieci neuronowej 
+bez użycia kamer, poszukiwanie i implementację najbardziej optymalnego rozwiązania umożliwiającego detekcję małych obiektów. 
+W tym celu utworzony został skrypt instalacyjny powłoki /bin/sh, opracowany zbiór ponad 300 nagrań zawierający różne statki
+powietrzne oraz przeprowadzone testy działania różnych wersji YOLO w różnych formatach podsumowane w osobnym raporcie. Ponadto
+dokonano kwerendy artykułów naukowych w celu poszukiwania sposobu przetwarzania obrazów. Następnie dokonano implementacji
+algorytmu oraz wyboru najoptymalniejszych parametrów. Wyniki działania dla czterech kamer mogą pozwalać na analizę obrazu jedynie
+zakładając dosyć spore opóźnienie tzn. z prędkością ok. 1 FPS.}
+
+
+\begin{document}
+    \frontpages
+    \input{sprawozdanie}
+    \bibliografia{bibliografia.bib}
+    \tailpages
+\end{document}
+

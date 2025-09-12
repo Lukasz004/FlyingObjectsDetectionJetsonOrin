@@ -1,0 +1,218 @@
+
+\chapter{Wprowadzenie}\label{chap:wprowadzenie}
+Użytkowane w lotnictwie ogólnym (ang. general aviation) statki powietrzne takie jak m.in szybowce nie posiadają specialnych urządzeń (transponderów) umożliwiających kontrolę ich aktualnej pozycji na żywo. W małych samolotach urządzenia te są montowane, lecz osoby kierujące lotami na lotniskach, a już tym bardziej osoby znajdujące się w innych statkach powietrznych nie mają odpowiednich urządzeń umożliwiających odbiór sygnału z aktualną pozycją. W przypadku trasnsponderów najczęsciej jedyną opcją odbioru sygnału jest skorzystanie z komercyjnego serwisu flightradar24.com. Na potrzeby zawodów szybowcowych stosowane są urządzenia antykolizyjne FLARM jednakże i tu wymagana jest obecność takiego urządzenia na pokładzie obu statków powietrznych, aby mogły się one zlokalizować. Wszystko to sprawia, że najbardziej użytecznym narzędziem zapobiegającym ewentualnym kolizjom w powietrzu jest wzrok i spostrzegawczość pilota.
+
+Jako szybownik przekonałem się niejednokrotnie, że okazji do ewentualnych kolizji nie brakuje. Krążąc w kominie termicznym razem z innymi szybowcami częstą jest sytuacja, gdy inny szybowiec, który początkowo był pod nami za jakiś czas znajduje się już na podobnej wysokości czy to ze względu na lepsze właściwości aerodynamiczne statku powietrznego czy lepszy pilotaż. Ponadto poważnym zagrożeniem są różne ptaki - zderzenie z nimi może uszkodzić szybowiec i uniemożliwić dalszy lot.
+
+Niniejszy projekt ma na celu opracowanie rozwiązania mogącego rozwiązać przedstawione powyżej problemy i wspomóc pilota w podejmowaniu właściwych decyzji w powietrzu. Rozwiązanie to oparte jest na przetwarzaniu obrazu z czterech kamer umieszczonych w różnych miejscach statku powietrznego za pomocą sieci neuronowej. Wykryte na obrazie obiekty mają przedstawione w formie umożliwiającej pilotowi szybkie zapoznanie się w ewentualnymi przeszkodami dookoła.
+
+\chapter{Analiza możliwych rozwiązań}
+Głównym założeniem projektu jest przetwarzanie obrazu z kamer za pomocą sieci neuronowej. Wstępna analiza na początku projektu wykazała, że istnieje wiele możliwych dróg postępowania zarówno w kwestii przetwarzania samych obrazów jak i wybrania sieci neuronowej.
+
+Jednymi z najbardziej popularnych rozwiązań do detekcji obiektów na obrazach są niewątpliwie YOLO i R-CNN. Pierwsze z nich jest szybkie, co umożliwia detekcję w czasie rzeczywistym, lecz odbiega dokładnoscią od drugiej propozycji. W najnowszej wersji YOLOv11 problem ten jest nieco poprawiony, natomiast prędkość R-CNN jest nadal zbyt wolna. Ponadto YOLO zaraz po zainstalowaniu dostępny jest w wersji pretrenowanej co w najprostszym podejściu pozwala pominąc fazę trenowania modelu, która ze względu na trudność w dostępie do odpowiednich zbiorów nagrań z oznaczonymi obiektami jest mocno czasochłonna.
+
+Kolejnym problemem z jakim niewątpliwie trzeba zmierzyć się w tym projekcie jest sposób przetwarzania obrazów wysyłanych na wejście sieci neuronowej. Z reguły obiekty, które znajdują się w powietrzu blisko obserwatora są dosyć duże na obrazie z kamer i łatwo widoczne gołym okiem. Trudniejsze do zauważenia (a więc bardziej interesujące do wykrycia) są natomiast obiekty znajdujące się daleko od obserwatora, które w kamerze będą dosyć małe. Najłatwiejszym rozwiązaniem pod względem technicznym jak i również najszybszym jest przekazanie na wejście całych klatek z nagrania bez jakiegokolwiek przetwarzania. Jednakże w takim podejściu detekcja małych obiektów zakończy się niepowodzeniem ze względu na ich rozmycie w sieci neuronowej. W poszukiwaniu rozwiązania tego problemu przeszukiwałem dostępne opracowania naukowe spośród których wybrałem (tutaj wstaw przypis do tego artykułu) podejście, które wydaje się być najlepszym balansem pomiędzy dokładnością przetwarzania, a szybkością. Opiera się ono na przedstawieniu każdej klatki na piramidzie obrazów, której liczba poziomów jest jasno określona odpowiednim wzorem. Na każdym poziomie piramidy klatka jest dzielona na ściślę określoną liczbę bloków, które następnie są wysyłane na wejście sieci neuronowej, a wyniki dla każdego bloku są w odpowiedni sposób sumowane i rzutowane na wejściową klatkę. Po rozmowie z promotorem odkryłem, że podobne podejście oferuje gotowa biblioteka implementująca algorytm SAHI. Zdecydowanym plusem tego rozwiązania jest niewątpliwie brak konieczności żmudnej implementacji algorytmu opisanego w artykule naukowym.
+
+\section{Wybór rozwiązania}
+Do dalszych badań wykorzystam sieć neuronową YOLOv11 ze względu na przewidywaną szybkość działania umożliwiającą przekazywanie pilotowi informacji w czasie zbliżonym do rzeczywistego. Szeroka dokumentacja autorów biblioteki ultralytics dostępna online z pewnością ułatwi implementację końcowego rozwiązania, a pretrenowane modele pozwolą na szybszą detekcje obiektów latających i uniknięcie żmudnego procesu oznaczania obrazów oraz trenowania sieci. Ze względu na charakterystykę obiektów przeznaczonych do detekcji (małe są najbardziej interesujące) odrzucam rozwiązanie zakładające brak jakiegokolwiek wstępnego przetwarzania obrazów wysyłanych do sieci neuronowej. W mojej ocenie rozwiązanie to pomimo swojej szybkości całkowicie nie sprawdziłoby się do rozwiązania przedstawionego problemu. Bardzo ciekawe wydaje się rozwiązanie z artykułu naukowego (tutaj przypis do niego) i alogrytm SAHI. Ich prędkość z pewnością będzie sporo niższa od najprostszej metody (kilkunastokrotnie więcej obrazów do przetworzenia), jednak mam nadzieję, że dokładność detekcji pozwoli zrekompensować tą niedogodność. W dalszej części postaram się zbadać wady i zalety obu tych rozwiązań.
+
+\section{Wybór narzędzi}
+Do testów użyty został komputer NVIDIA Jetson AGX Orin Developer Kit z Jetpackiem 6.0 (L4T 36.3.0). 
+Najważniejsze parametry komputera to:
+\begin{itemize}
+    \item 64-bitowy 12-rdzeniowy procesor Arm Cortex-A78AE z 3MB pamięci cache L2 i 6MB L3 o maksymalnej
+częstotliwości taktowania rdzeni 2.2GHz
+    \item 64GB pamięci RAM LPDDR5 
+    \item GPU w postaci 2048-rdzeniowa jednostki zgodnej z architekurą Nvidia Ampere zawierającej 64 rdzenie 
+    przeznaczone do obliczeń na tensorach o maksymalnej częstotliwość taktowania rdzeni wynoszącej 1.3GHz
+    \item 2x Deep Learning Accelerator Nvidia v2 o maksymalnej częstotliwości taktowania 1.6GHz
+    \item 1 akcelerator wizyjny PVA v2
+\end{itemize}
+Pełna specyfikacja jest dostępna na \href{https://www.nvidia.com/en-us/autonomous-machines/embedded-systems/jetson-orin/}{stronie NVIDII}.
+
+Zgodnie z \href{https://docs.ultralytics.com/guides/nvidia-jetson/#best-practices-when-using-nvidia-jetson}{zaleceniami Ultralytics} podczas działania przygotowanych programów \textbf{włączony był tryb maksymalnej mocy} (sudo nvpmodel -m 0) oraz \textbf{rdzenie pracowały z maksymalną częstotliwością} (sudo jetson\_clocks). Ponadto na komputerze została zainstalowana aplikacja \textbf{Jetson Stats} umożlwiająca sprawdzanie aktualnego obciążenia komputera jak również wykorzystania jego zasobów.
+
+YOLO zostało zainstalowane w środowisku wirtualnym Pythona za pomocą autorskiego skryptu install-yolo dostępnego na kanale Teams, na \href{https://github.com/Lukasz004/FlyingObjectsDetectionJetsonOrin/blob/186f753c240418a6459f841ec55013dc64197455/install-yolo}{GitHubie} oraz w załączniku do niniejszego sprawozdania. Instaluje on wersje bibliotek m.in. ONNX, PyTorch, skompilowane z myślą o Jetsonie i zainstalowanym Jetpacku L4T 36.3.0. Pozwala to uzyskać maksymalną wydajność na tym komputerze i uzyskać wsparcie dla działania m.in. CUDA.
+
+Do programowania wykorzystuję język Python ze względu na mnogość dostępnych bibliotek, przykładowe kody dostępne w internecie w tym języku jak również własne preferencje.
+
+Ponadto wraz z pomocą ChataGPT skompilowałem najnowszą wersję OpenCV (4.12.0) dla Jetsona tak, aby uzyskać wsparcie dla CUDA w OpenCV. Przykładowa konwersacja jest dostępna \href{https://chatgpt.com/share/68c09081-964c-800a-96b5-b21fd281e3a7}{tutaj}, jednak należy pamiętać o kilku zmianach m.in. najnowszą wersją nie jest 4.10.0 tylko 4.12.0 - trzeba się przełączyć na inny branch oraz nie usuwać instalacji już dostępnej na Jetsonie. Może zajść również potrzeba utworzenia linku symbolicznego (ln -s) do odpowiednich plików OpenCV zainstalowanych globalnie w utworzonym za pomocą skryptu środowisku wirtualnym - z tym zadaniem również ChatGPT może pomóc bez problemu.
+
+\section{Opis danych}
+Podczas wykonywania projektu został opracowany zbiór nagrań różnych statków powietrznych - w przeważającej części szybowców i samolotów. Po dalszym żmudnym procesie etykietowania i selekcji może on być użyty do trenowania sieci neuronowej w kierunku rozpoznawania specyficznych dla lotnictwa maszyn, a nie jak w przypadku pretrenowanego YOLO tylko klasy airplane. Zbiór powstał na podstawie różnych nagrań z serwisu Youtube, które pobrałem i potem odpowiednio pociąłem, aby zachować ciągłość akcji na filmach. Składa się on z ponad 300 nagrań w większości w jakości FullHD, jednakże na potrzeby testów zaimplementowanych rozwiązań rozszerzyłem go o dwa dosyć długie nagrania w jakości 4K. Na nagraniach statki powietrzne są w różnych rozmiarach - zarówno takie, które znajdują się blisko i są duże jak i takie, które są daleko i są małe. Zbiór danych dostępny jest na kanale Teams jak również na \href{google.com}{Githubie}.
+
+W przypadku chęci wykorzystania zbioru do trenowania sieci należałoby z pewnością zadbać o odpowiednie proporcje typów obiektów występujących w zbiorze jak również zwiększyć ilość nagrań w wysokiej rozdzielczości - 4K. Ze względu na porzucenie ścieżki dodatkowego trenowania sieci w tym projekcie nie zajmowałem się tym tematem, gdyż obecny stan zbioru pozwalał mi na testy implementowanych rozwiązań.
+
+\chapter{Realizacja projektu}
+
+\section{Harmonogram projektu}
+\begin{figure}
+    \includegraphics[width=\textwidth]{rysunki/gantt.png}
+    \centering
+    \caption{Wykres Gantta ukazujący aktywność w ramach projektu}
+\end{figure}
+
+
+\section{Szczegółowy opis realizacji projektu}
+Prace nad projektem rozpoczęły się od zapoznania się z komputerem Jetson Orin na bazie którego projekt był wykonywany. W ramach tego przeczytałem kilka artykułów dot. m.in uruchamiania YOLO na tym komputerze, instalacji OpenCV z obsługą CUDA jak również jak najszybszego dostępu do kamer podpiętych pod komputer.
+
+Następnie na bazie przeczytanych artykułów zaktualizowałem skrypt instalacyjny dostępny w ramach projektu \href{https://github.com/econsystems/opencv_v4l2}{opencv\_v4l2} tak, aby dostosować go do najnowszej na tamten moment wersji OpenCV (4.11.0). Udało się w tamtym momencie uruchomić pobieranie obrazu z kamer za pomocą V4L2 i VideoCapture. Pomimo deklaracji z artykułu V4L2 nie przyspieszyło dostępu do kamer do wartości deklarowanych w dokumentacji (60 FPS dla 1920x1080 i 1280x720), a końcowe rezultaty niewiele różniły się pomiędzy metodami. W przypadku rozdzielczości 3840x2160 osiągnięto pełną wydajność zarówno dla VideoCapture jak i V4L2, dlatego w pracy nad projektem pozostałem przy klasycznym sposobie odczytu odrazu ze źródła - VideoCapture. Wyniki testów przedstawia tabela.
+
+\begin{table}[H]
+    \begin{tabular}{lccr}
+        \toprule
+        \textbf{Rozdzielczość} & \textbf{VideoCapture} & \textbf{V4L2} & \textbf{Max FPS wg specyfikacji} \\
+        \midrule
+        1280 x 720 & 30 & 30 & 60 \\
+        1920 x 1080 & 30 & 33 & 60 \\
+        3840 x 2160 & 16 & 16 & 16 \\
+        \bottomrule
+    \end{tabular}
+    \caption{Porównanie prędkości odczytu obrazu z klatek z wykorzystaniem VideoCapture i V4L2 z porównaniem do maksymalnych wartości deklarowanych w specyfikacji kamer}
+\end{table}
+Kolejną kwestią jakiej się podjąłem było opracowanie zbioru z filmami na których znajdują się różne statki powietrzne najlepiej o różnej wielkości. W tamtym momencie zadanie to wydawało mi się krytyczne dla dalszego rozwoju projektu, natomiast później okazało się, żeby byłem w błędzie. Jedną z dwóch największych trudności tego zadania było zdecydowanie znalezienie odpowiednich nagrań. Nie byłem w stanie znaleźć gotowych zbiorów danych, co zmusiło mnie do poszukiwań nagrań w internecie. Większość nagrań dostępnych w serwisie YouTube obejmowało najczęściej filmiki z kabiny, a jeśli zdażyły się ujęcia z zewnątrz to ciężko było na nich uświadczyć inne latające obiekty. Wszystkie te czynniki sprawiły, że zadanie to nie było trywialne. Ostatecznie udało mi się odnaleźć kilka nagrań np. z dronów z różnych imprez szybowcowych czy nagrań z kokpitu na których znajdowały się inne obiekty, lecz zazwyczaj ich jakość pozostawia wiele do życzenia. Po pobraniu wszystkich nagrań musiałem każde z nich obrobić, aby pozbyć się nieinteresujących mnie fragmentów. To zadanie również zajęło sporo czasu, jednakże ostatecznie udało mi się pozyskać ponad 330 nagrań, które mogły posłużyć do dalszego rozwoju projektu.
+
+Dane te ze względu na swoje źródło - serwis YouTube nie były w żaden sposób oznaczone. Planowałem użyć ich do trenowania sieci, dlatego podjąłem się zadania oznaczenia większości z nich, a najlepiej wszystkich. Poszukiwałem narzędzia, które najlepiej się do tego celu sprawdzi. Wypróbowałem bardzo popularne LabelStudio, jednak po kilku podejściach do oznaczania filmów w nim zrezygnowałem z tego programu. Po rozmowach z kolegami realizującymi projekty biomedyczne pod skryzdłami dr. Roszczyka dowiedziałem się o programie CVAT, który wspierał oznakowanie z pomocą pretrenowanych klas sieci neuronowej. Pomysł wydawał mi się bardzo dobry, gdyż w YOLO istnieje gotowa klasa airplane, którą mógłbym wstępnie rozpoznać wszystkie latające obiekty, a następnie tylko poprawić wyniki i zmienić klasy w zależności od typu statku powietrznego. Po wstępnych próbach okazało się jednak, że CVAT w wersji online (czyli najbardziej dostępnej i najłatwiejszej w użytku) wymaga opłat za oznaczanie z pomocą sieci neuronowych. Jednyną opcją na wykonanie tego bezpłatnie było zainstalowanie CVAT we własnym kontenerze, który hostowałby CVAT w lokalnej sieci. Ze względu na popularność zdecydowałem się dokonać instalacji w Dockerze, jednak dzięki wiedzy wyniesionej z Sieci Komputerowych skorzystałbym raczej z wirtualizatora Incus, który jest bardzo przyjazny w obsłudze, szczególnie po doinstalowaniu interfejsu graficznego. Po instalacji CVATa, która ze względu na brak doświadczenia w konteneryzacji zajęła mi trochę czasu okazało się, że sama czysta instalacja CVATa nie zawiera żadnej sieci neuronowej do wspomagania predykcji, a jedynie umożliwia śledzenie z wykorzystaniem OpenCV. To było dla mnie za mało, dlatego zacząłem szukać w nielicznych źródłach internetowych jak mogę dodać obsługę sieci neuronowych do tego programu. Udało mi się znaleźć informację o tym jak dodać YOLOv4 jednak jest to już stary model, który nie pomagał za wiele w oznaczaniu. Następnie udało mi się znaleźć projekt na GitHubie, który pozwalał na użycie dowolnego modelu, jednak nie do końca on działał. Udało mi się naprawić obecne w nim błędy, aczkolwiek pojawił się następny problem - YOLO na moim dosyć leciwym laptopie działa bardzo wolno przez co przetwarzanie jakiegokolwiek filmu trwa dosyć długo. Z tego względu narodził się pomysł, aby stworzyć program hostujący model YOLO na Jetsonie w formie API, a na moim komputerze stworzyć klienta, który wysyłałby i odbierał zapytania do API. Wszystkie te działania zajęły mi ogrom czasu, który jak się okazało był zmarnowany. Jednakże w wyniku tych działań powstał program hostujący modele, a wtyczka do CVAT nie została dokończona. Jest to kwestia, która może być zalążkiem dalszego rozwoju projektu, dlatego kody obu tych programów zamieszczam w dodatku do tego sprawozdania.
+
+W międzyczasie, gdy pracowałem nad zbiorem zająłem się tematem instalacji YOLO w optymalnej wersji pod Jetsona. Większość bibliotek dostępnych poprzez pip install nie jest w pełni zoptymalizowana pod ten komputer. Najczęściej jest to spowodowane inną architekturą (aarch64 a nie x86), ale również brakiem wsparcia dla technologii takich jak m.in CUDA. Nvidia udostępnia niektóre odpowiednio skompilowane paczki na swoich stronach, wiele z nich znajduje się również na stronie \href{https://www.elinux.org/Jetson_Zoo}{Jetson Zoo}. Zebrałem wszystkie niezbędne z nich i zainstalowałem YOLO w środowisku wirtualnym. Pozwoliło to na pierwsze testy działania inferencji na Jetsonie. Wstępne testy w najważniejszych frameworkach (ONNX, Pytorch, TensorRT) nie odbiegały znacznie od tych zaprezentowanych przez \href{https://docs.ultralytics.com/guides/nvidia-jetson/#nvidia-jetson-agx-orin-developer-kit-64gb_1}{Ultralytics}.
+
+Pod koniec maja odbyło się spotkanie z promotorem dr. inż. Czajewskim. Ustaliliśmy podczas niego, że pierwotne moje wyobrażenie projektu, które zakładało przetwarzanie obrazu z wielu kamer jak również trenowanie sieci jest zbyt obszerne i zawiera materiał na wykonanie dwóch projektów, a nie jednego. Ustaliliśmy co z dotychczasowo wykonanych zadań powinno być rozwinięte i jakie kroki warto podjąć w celu dalszego rozwoju. Minutka ze spotkania została umieszczona na kanale Teams.
+
+Jedynym z wyników spotkania było ustalenie, że warto zautomatyzować opisaną przeze wcześniej instalację YOLO tak, aby było to małoproblemowe i powtarzalne. W tym celu utworzyłem skrypt powłoki /bin/sh install-yolo, który sam automatycznie pobiera odpowiednie paczki, sprawdza wersję zainstalowanego Jetpacka, CUDA oraz Pythona, a następnie instaluje wszystko w środowisku wirtualnym tak, aby nie zaburzyć działania systemu. Utworzone w ten sposób środowisko wirtualne gotowe jest do aktywacji i pracy z YOLO. Treść skryptu znajduje się w dodatkach.
+
+Drugim zadaniem jakie zostało sformułowane podczas spotkania było przeprowadzenie testów wydajności YOLO na Jetsonie. W lipcu owe testy zostały wykonane za pomocą autorskiego mini-programu yolo-benchmark napisanego w Pythonie. Ponadto skorządzony został kilkustronnicowy raport, który dołączam do tego sprawozdania w postaci dodatku. Przeanalizowane zostały tam różne frameworki używane w uczeniu maszynowym - jak działają w połączeniu z różnymi wersjami YOLO oraz jak radzą sobie z różnej wielkości zbiorami. Dla lepszej referencji użyłem tak zbioru COCO, gdyż w testach przeprowadzonych przez \href{https://docs.ultralytics.com/guides/nvidia-jetson/#nvidia-jetson-agx-orin-developer-kit-64gb_1}{Ultralytics} był on również wykorzystywany. Bez większych zaskoczeń testy potwierdziły przewidywania teoretyczne, iż TensorRT będzie najwydajniejszy. Więcej szczegółów dostępnych jest w dodatku.
+
+Po ukończeniu opisanych wyżej prac zabrałem się za przygotowywanie właściwego programu wypełniającego postawiony cel projektu - inferencję na podstawie obrazu z czterech kamer. Głównym problemem tej części projektu było specyfika przetwarzanego obrazu. Założenia projektu zakładały, że Jetson będzie musiał rozpoznawać obiekty latające, które są niestety tym ciekawsze im są dalej. Wiąże się z tym to, że są one dosyć małe, niejednokrotnie ciężko dostrzegalne dla ludzkiego oka, które mój program ma wspierać. Rozpocząłem wtedy poszukiwania rozwiązań podpowiadających jak rozwiązać problem rozpoznawania małych obiektów na filmach w wysokiej rozdzielczości. Przeczytałem kilka artykułów naukowych na ten temat, jednakże większość z nich zakładała dosyć prymitywne przetwarzanie oparte na dzieleniu obrazu na małą ilość części i następnie podawaniu ich na wejście YOLO. Części te zazwyczaj miały 2160 pikseli czyli tyle ile wynosi wysokość obrazu w 4K. Podejścia te wydawały mi się dosyć prymitywne, dlatego postanowiłem ostatecznie zaimplementować rozwiązanie oparte na piramidzie obrazów. Zgodnie z algorytmem każda klatka jest reprezentowana w piramidzie obrazów, której liczba poziomów jest obliczana ze specjalnego wzoru. Następnie reprezentacje klatki na każdym z poziomów są dzielone na obliczoną za pomocą innego wzoru liczbę bloków i podawane na wejście YOLO. Następnie wyniki z każdego bloku jak również z całej piramidy są łączone wg ściśle określonego algorytmu i stają się gotowe do zaprezentowania użytkownikowi końcowemu. Pomysł wydawał mi się bardzo dobry, jednak miałem obawy co do jego szybkości działania, gdyż dla przykładu dla klatki w rozmiarze 4K (3840x2160) z 1 klatki YOLO dostaje do przetworzenia 12 klatek w rozmiarze 1280x1280. W celu przyspieszenia działania programu zaimplementowałem go w wersji wielowątkowej (dokładny opis przepływu sterowania znajduje się w sekcji poświęconej opisowi implementacyjnemu). Jak wykazały późniejsze testy w przypadku tylko jednego źródła udało się osiągnąć prędkość inferencji na poziomie 5-6 FPS, zaś w przypadku rozpoznawania obiektów z czterech źródeł prędkość nie przekracza 1 FPS. Wyniki te można poprawić zmniejszając domyślny współczynnik nakładania się bloków z 50\% na wartość mniejszą.
+
+Na początku września miało miejsce kolejne spotkanie z prowadzącym w wyniku którego zrodził się pomysł sprawdzenia działania biblioteki SAHI do rozpoznawania obiektów na obrazie z kamer. W jego wyniku powstał program sahi\_inference, który działa sporo wolniej od mojego autorskiego programu. Dla inferencji na GPU prędkość oscyluje w granicach 0.05 FPS, a dla CPU 0.20 FPS. Jedną z głównych przyczyn takiej działania upatruję w braku wsparcia dla modeli w wersji TensorRT przez bibliotekę SAHI przez co na Jetsonie trzeba korzystać z ONNXa, który jak pokazały moje testy jest kilkukrotnie wolniejszy od TensorRT. Ponadto SAHI dzieli klatkę na większą ilość bloków - 15 dla obrazu 4K, gdzie mój program dzieli na 12. Uważam to zagadnienie za warte poświęcenia uwagi i chwili, aby dowiedzieć się czym spowodowane jest takie spowolnienie, jednakże w ramach tego projektu zabrakło mi już czasu, aby rozwiązać ten problem.
+
+\section{Opis implementacyjny}
+\subsection{small\_videos\_yolo}
+Program small\_videos\_yolo napisany został w oparciu o paradygmat programowania strukturalnego. Co może być mylące zawiera on dwie klasy, które pełnią rolę obecnych w języku C struktur - nie zawierają żadnych metod, a jedynie pola służące grupowaniu danych związanych z tym samym zagadnieniem. Z tego względu będę je nazywał w dalszej części strukturami, a nie klasami, tak aby nie mieszać paradygmatów. Są to: 
+\begin{itemize}
+    \item \textbf{RegionOfInterest} - zawierająca informację o regionie obrazu w którym sieć neuronowa wykryła jakiś obiekt, obejmuje następujące pola: rzędna początkowa, rzędna końcowa, odcięta początkowa, odcięta końcowa, współczynnik pewności, klasa
+    \item \textbf{VideoInfo} - zawierająca informacje o przetwarzanym strumieniu, obejmuje następujące pola: wysokość strumienia, szerokość strumienia, liczba poziomów piramidy, wielkość wejścia YOLO, procent nakładania się bloków, przesunięcie pomiędzy blokami, lista zawierająca liczbę bloków na wysokości klatki, lista zawierająca liczbę bloków na szerokości klatki
+\end{itemize}
+W kodzie obecne są również następujące funkcje:
+\begin{itemize}
+    \item \textbf{promote\_globals} - jedyna funkcja w projekcie wygenerowana przez SI (ChatGPT), służy ona do globalizacji zmiennych przekazywanych do funkcji, co ułatwia przepływ danych,
+    \item \textbf{calcIoU} - funkcja obliczająca metrykę \href{}{Intersection over Union}, przyjmuje na wejście dwa argumenty reprezentujące strukturę RegionOfInterest, zwraca obliczone IoU,
+    \item \textbf{mergePredicitons} - funkcja scalająca predykcje na różnych poziomach piramidy obrazów, przyjmuje na wejście trzy argumenty - aktualną predykcję, listę wszystkich predykcji, aktualny rozpatrywany poziom w piramidzie obrazów, nie zwraca żadnych elementów,
+    \item \textbf{eliminateDoubledPredictions} - funkcja usuwająca zdublowane predykcje sprawdzająca powiązania na zasadzie każdy z każdym, przyjmuje na wejście jeden argument - tablicę predykcji, nie zwraca żadnych elementów,
+    \item \textbf{showPredictions} - funkcja wyświetlająca bądź zapisująca do pliku strumień wejściowy z naniesionymi prostokątami okalającymi wykryte obiekty, to czy funkcja zapisuje czy wyświetla zależy od tego czy podany został jedyny argument wejściowy określający ścieżkę pliku wyjściowego (domyślnie jest on określony jako None), nie zwraca żadnych elementów,
+    \item \textbf{showRadar} - funkcja prezentująca dane wyjściowe w postaci radaru tzn. czerwonych kropek znajdujących się w środku prostokąta przewidywań na czarnym tle, przyjmuje ona dwa argumenty: mnożnik określający wielkość okna wynikowego w stosunku do okna pierwotnego oraz ścieżkę pliku wyjściowego (zasada działania jak w funkcji showPredictions), nie zwraca żadnych elementów,
+    \item \textbf{prepareBlocksCPU} - funkcja przygotowująca piramidę obrazów za pomocą CPU, przyjmuje ona na wejście dwa argumenty: obliczoną liczbę poziomów piramidy oraz pierwotną klatkę znajdującą się na spodzie piramidy, zwraca piramidę obrazów,
+    \item \textbf{prepareBlocksGPU} - funkcja tożsama z prepareBlocksCPU, jednakże wykonuje ona obliczenia w oparciu o GPU, jej użycie wymaga wsparcia dla CUDA, obie funkcje mają identyczny interface,
+    \item \textbf{cutIntoBlocks} - funkcja dzieląca klatkę na określoną liczbę bloków, przyjmuje ona sześć argumentów: liczbę poziomów piramidy, listę zawierającą liczbę bloków na szerokości klatki, listę zawierającą liczbę bloków na wysokości klatki, rozmiar wejścia sieci YOLO, obliczone na podstawie procentu nakładania się bloków przesunięcie pomiędzy kolejnymi blokami, piramidę obrazów utworzoną za pomocą jednej z tożsamych funkcji prepareBlocks, zwraca listę bloków oraz listę informacji o blokach zawierającą informację takie jak rzędna początkowa, odcięta początkowa, poziom piramidy na ktorej znajduje się blok,
+    \item \textbf{predict} - funkcja dokonująca predykcji na całej klatce poprzez dokonywanie predykcji na poszczególnych blokach jednocześnie, przyjmuje ona dwa argumenty: maksymalną liczbę bloków jakie model może przyjąc na wejście oraz argument reprezentujący strukturę VideoInfo, nie zwraca żadnych elementów,
+    \item \textbf{collectFrame} - funkcja pobierająca klatkę ze strumienia wejściowego określonego zmienną globalną capture, zwraca informację czy pobranie się powiodło oraz pobraną klatkę,
+    \item \textbf{initMethod} - funkcja inicjująca działanie programu, oblicza ważne parametry obrazu, inicjuje strumień wyjściowy, efekty obliczeń można podglądać po uruchomieniu w trybie verbose lub extra verbose (--v lub --vv), nie przyjmuje żadnych argumentów, zwraca pobraną pierwszą klatkę, zmienną reprezentującą strukturę VideoInfo oraz plikowy strumień wyjściowy,
+    \item \textbf{prepareBlocks} - funkcja określająca przepływ sterowania pomiędzy funkcjami na etapie przetwarzania klatki do predykcji
+    \item \textbf{predictFromCamera} - główna funkcja programu, która uruchamia cały algorytm przetwarzania obrazu, za jej pomocą użytkownik z zewnątrz powinien korzystać z przygotowanego przeze mnie kodu, przyjmuje ona siedem argumentów: numer kamery z której ma być pobierany obraz, ścieżkę do modelu sieci neuronowej, zmienne logiczne określające czy program ma się uruchomić w trybie onlyfps, radarowym, verbose, extra verbose oraz ścieżkę do pliku wyjściowego, nie zwraca żadnych argumentów
+    \item \textbf{predictFromVideo} - główna funkcja programu, odpowiednik predictFromCamera dla wejścia plikowego, przyjmuje takie same argumenty jak predictFromCamera za wyjątkiem numeru kamery - zmiast tego jest przyjmowana ścieżka do pliku wejściowego
+\end{itemize}
+Poza funkcjami znajduje się kod główny przetwarzający argumenty wejściowe oraz uruchamiający dla każdego wejścia odpowiadającą mu funkcję główną.
+
+Ważnym elementem jest kwestia przepływu danych w programie. Jest ona przedstawiona na schemacie. Funkcja prepareBlocks z pomocą funkcji pomocniczych przetwarza klatkę pobraną ze strumienia wejściowego, a następnie zapisuje w kolejce queueAB, która ma ograniczony rozmiar do jednego elementu. Z tej kolejki odpowiednie dane pobiera funkcja predict, a rezultaty swojej pracy zapisuje do kolejki queueBC, skąd funkcja showPredictions pobiera dane potrzebne do wyświetlenia efektów końcowych na ekranie lub zapisu do pliku. Taki przepływ danych umożliwa równoległe przetwarzanie danych co zwiększa prędkość działania programu wykorzystując efektywnie dostępne zasoby. Wykorzystywane jest to w moim programie poprzez uruchamianie w osobnych wątkach kluczowych funkcji opisanych w tym akapicie.
+
+Tak jak wspomniałem wcześniej program small\_videos\_yolo jest programem wielowątkowym. Oprócz uruchamiania kluczowych funkcji obsługujących zapis i odczyt danych w odpowiednich kolejkach (co daje 3 wątki na jedno źródło) przetwarzanie każdego źródła jest uruchamiane w osobnym wątku. Powoduje to, że z każdym nowym źródłem dodanym do przetwarzania powstają 4 nowe wątki oprócz wątku głównego.
+
+\begin{figure}
+ \includegraphics[width=\textwidth]{rysunki/diagram czynności.png}
+ \centering
+ \caption{Diagram czynności ukazujący przepływ sterowania w programie small\_videos\_yolo}
+\end{figure}
+
+\begin{figure}
+    \includegraphics[width=\textwidth]{rysunki/schemat_dane.png}
+    \centering
+    \caption{Diagram ukazujący przepływ danych w programie small\_videos\_yolo}
+\end{figure}
+
+\subsection{sahi\_inference}
+W odróżnieniu od programu small\_videos\_yolo program sahi\_inference jest o wiele prostszy. Składa się z jednej funkcji pod nazwą predictVideo. Opowiada ona za konfigurację modelu, pobieranie klatek ze strumienia, predykcję i wizualizację wyników. Poza funkcją predictVideo znajduje się kod obsługujący przetwarzanie argumentów wejściowych, uruchamianie wielowątkowe funkcji predictVideo oraz zmienna model. Poprzez jej zmianę można zmienić ścieżkę do modelu, który będzie używany w sahi. Domyślnie jest to model w yolo11n.onnx. Podczas zmiany modelu należy pamiętać, że SAHI natywnie nie wspiera modeli TensorRT co ma duże znaczenie podczas uruchamiania na komputerze Jetson Orin dla którego TensorRT jest najefektywniejszym formatem.
+
+\subsection{yolo\_inference}
+Program yolo\_inference jest siostrzanym programem do programu sahi\_inference. Składa się z funkcji o dokładnie takiej samej nazwie i zadaniach jak w przypadku sahi\_inference. Program yolo\_inference jest najprostszym ze wszystkich opisanych tutaj programów do wykrywania obiektów na obrazach z kamer. Działanie funkcji predict opiera się na zwykłym modelu YOLO, gdzie każda odczytana ze strumienia klatka trafia bezpośrednio na wejście sieci neuronowej bez żadnego przetwarzania. Efekty inferencji prezentowane są w okienkach. Podobnie jak powyższe programy yolo\_inference jest programem wielowątkowym w którym każdy detektor uruhamiany jest w osobnym wątku.
+
+\section{Opis uruchomieniowy }
+W wyniku projektu powstały dwa programy Pythona działające w trybie wsadowym tzn. bez iterakcji z użytkownikiem. Są to pliki \textbf{small\_videos\_yolo.py} oraz \textbf{sahi\_inference.py}. Programy pisane były z myślą o komputerze Jetson Orin, jednakże działają one również na innych sprzętach mających zainstalowane biblioteki \textbf{ultralytics} oraz \textbf{sahi}. W przypadku pliku \textbf{small\_videos\_yolo.py} istnieje możliwość zmiany funkcji prepareBlocksCPU na funkcję prepareBlocksGPU. Spowoduje to, że wszystkie operacje przygotowujące obraz do inferencji będą wykonywane za pomocą karty graficznej. Domyślnie w projekcie uruchamiana jest wersja CPU ze względu na lepsze wykorzystanie zasobów, jednakże jeśli użytkownik chciałby skorzystać z wersji GPU należy pamiętać, że komputer na którym jest uruchamiany projekt powinien posiadać GPU ze wsparciem CUDA. W przeciwnym wypadku wersja GPU nie zadziała. Dla Jetsona kompatybilność możemy osiągnąć poprzez instalację bibliotek moim autorskim skryptem \textbf{install-yolo} oraz doinstalowanie biblioteki SAHI za pomocą polecenia pip install sahi w utworzonym środowisku wirtualnym.
+
+Każdy z programów uruchamiany jest z konsoli tekstowej według wzoru python nazwa\_programu flagi. Zdefiniowana jest specjalna flaga --help wyświetlająca szybką pomoc ułatwiającą sprawne korzystanie z programu. Zawiera ona informację o wszystkich flagach wraz z opisem jak również informacje jakie argumenty są wymagane, a jakie opcjonalne. 
+
+Help small\_videos\_yolo:
+\begin{lstlisting}
+(YOLO) LukaszJugo@ubuntu:~$ python small_videos_yolo.py --help
+usage: small_videos_yolo.py [-h] [--file [FILE ...]] [--camera [CAMERA ...]]
+                            [--v] [--vv] --model MODEL [--onlyfps]
+                            [--radarmode] [--tofile TOFILE]
+
+Program do wykrywania statkow powietrznych na wideo
+
+options:
+  -h, --help            show this help message and exit
+  --file [FILE ...]     Lista plików wejsciowych
+  --camera [CAMERA ...]
+                        Numery kamer
+  --v                   Włącza pierwszy poziom debugowania
+  --vv                  Włącza drugi poziom debugowania
+  --model MODEL         Używany model YOLO
+  --onlyfps             Nie wyświetla okna z predykcjami, a podaje tylko fps
+  --radarmode           Na ekranie zamiast oryginalnego wideo będzie widoczny
+                        czarny ekran z kropkami
+  --tofile TOFILE       Umozliwia zapisanie wyjscia do pliku
+\end{lstlisting}
+Help sahi\_inference:
+\begin{lstlisting}
+(YOLO) LukaszJugo@ubuntu:~$ python sahi_inference.py --help
+usage: sahi_inference.py [-h] [--fsources [FSOURCES ...]]
+                         [--csources [CSOURCES ...]]
+
+options:
+  -h, --help            show this help message and exit
+  --fsources [FSOURCES ...]
+                        Pliki wejsciowe
+  --csources [CSOURCES ...]
+                        Numery kamer
+\end{lstlisting}
+Help yolo\_inference:
+\begin{lstlisting}
+(YOLO) LukaszJugo@ubuntu:~$ python yolo_inference.py --help
+usage: yolo_inference.py [-h] [--fsources [FSOURCES ...]]
+                         [--csources [CSOURCES ...]] --model MODEL
+
+options:
+  -h, --help            show this help message and exit
+  --fsources [FSOURCES ...]
+                        Pliki wejsciowe
+  --csources [CSOURCES ...]
+                        Numery kamer
+  --model MODEL         Uzywany model YOLO
+\end{lstlisting}
+Istotną flagą jest flaga --model. Jest ona wymagana w przypadku uruchomienia programu small\_videos\_yolo oraz yolo\_inference. Określa ona ścieżkę do pliku z modelem YOLO. Najbardziej optymalną wersją modelu w przypadku komputera Jetson Orin jest TensorRT (co wykazały przeprowadzone przeze mnie wcześniej testy). W przypadku innych urządzeń faworytem może okazać się ONNX. Tą kwestię należy już zbadać samodzielnie. Można do tego wykorzystać przygotowany przeze mnie skrypt \textbf{yolo-benchmark}. Niestety ze względu na właściwości biblioteki SAHI program sahi\_inference nie obsługuje modeli w formacie TensorRT, stąd w kodzie zakodowany jest bezpośrednio model w formacie ONNX (drugi najlepszy w testach). Można ten wybór zmienić modyfikując zmienną model.
+
+Model w wersji TensorRT można uzyskać korzystając z komendy \textbf{yolo export}. W przypadku programu small\_videos\_yolo ważną kwestią jest eksport z odpowiednimi flagami. Aby uzyskać \textbf{model TensorRT} należy wpisać w terminalu następującą komendę: \textbf{yolo export model=yolo11n.pt format=engine dynamic=True half=True batch=16 imgsz=1280}. Daną podaną po fladze model (w tym przypadku yolo11n.pt) można zmieniać na inną, żądaną wersję YOLO. Tak wyeksportowany model (z rozszerzeniem .engine) można uzyć w programie smmal\_videos\_yolo i yolo\_inference. Efektem ubocznym takiego eksportu jest model w formacie ONNX (.onnx) - go można zaś używać do programu sahi\_inference. Domyślnie zmienna model w kodzie jest ustawiona tak, aby wykrywać model umieszczony w tym samym folderze co program.
+
+Chcąc korzystać z kamer dostepnych w laboratorium ważną kwestią jest sposób określenia ścieżki dostępu do nich. Wszystkie przedstawione w tym sprawozdaniu programy główne zawierają możliwość wyboru strumienia kamerowego lub strumienia plikowego. Strumień kamerowy wywołuje kamerę po jej numerze tak jak robi się to tradycyjnie w przypadku kamer internetowych. Na Jetsonie najefektywniejszą opcją jest V4L2. Dostęp do kamer za jego pomocą można uzyskać wybierając strumień plikowy i określając ścieżkę do kamery jako \textbf{\\dev\\video{numer kamery}} np. \\dev\\video0. 
+
+Cały projekt można znaleźć w repozytorium na \href{https://github.com/Lukasz004/FlyingObjectsDetectionJetsonOrin}{Githubie}
+
+\chapter{Podsumowanie i wnioski}
+Projekt dotyczył rozpoznawania obiektów na podstawie obrazu z 4 kamer podłączonych do komputera Jetson Orin. Głównym zamysłem było zastosowanie efektów prac na pokładzie szybowca lub małego samolotu i z tej perspektywy wykrywanie innych obiektów latających co mogłoby mieć pozytywny wpływ na zapobieganie kolizjom w powietrzu.
+
+Ze względu na specyfikę zadania w realizacji projektu skupiłem się na wykrywaniu małych obiektów, gdyż to one są w powietrzu najbardziej interesujące. Zaimplementowałem algorytm opisany w artykule naukowym zawierający oprócz predykcji wstępne przetwarzanie obrazu oparte o piramidę obrazów. Dokonałem również sprawdzenia gotowego algorytmu SAHI, który wychodzi z podobnej idei co algorytm z artykułu. Ponadto dla porównania i niejako zapewnienia jak najefektywniejszego pod względem prędkości przetwarzania zaimplementowałem również program bazujący na zwykłym podawaniu klatek do sieci YOLO bez żadnych wstępnych przeróbek.
+
+Efekty wydajnościowe przygotowanych programów nie są oszałamiające. Program oparty o algorytm SAHI nie osiąga więcej niż 1FPS przy przetwarzaniu obrazu z 4 kamer jednocześnie. Algorytm zaimplementowany na podstaiwe artykułu osiąga 5-6FPS przy przetwarzaniu obrazu z jednego strumienia 4K, jednakże przy 4 strumieniach wydajność ta mocno spada i osiąga nieco ponad 1FPS. O wiele lepiej wypada program najprostszy - podający klatkę bezpośrednio na wejście YOLO. W tym przypadku przy jednoczesnym przetwarzaniu obrazu z 4 kamer i jego wyświetlaniu wydajność wynosi około 20FPS co pozwala na detekcję w czasie rzeczywistym.
+
+Działalność w ramach projektu muszę uznać za nieregularną z przyczyn związanych z brakiem czasu w trakcie semestru. Były okresy podczas których udawało się wiele wykonać, lecz były również i takie tygodnie, gdzie za dużo się nie działo. Z tego względu projekt nie został ukończony przed sesją letnią, a był kontynuowany aż do końca sesji jesiennej. Jednkaże nieregularność ta moim zdaniem nie wpłynęła na brak realizacji jakiegokolwiek z głównych celów projektu. Udało się nawet wykonać więcej pracy, która może stanowić zalążek dalszego rozwoju, bądź być podstawą do nowych eksperymentów z sieciami neuronowymi i komputerem Jetson Orin.
+
+Wartą poruszenia kwestią jest z pewnością dalsza optymalizaca najbardziej efektywnych pod względem wykrywania małych obiektów programów tak, aby za ich pomocą możliwe było wykrywanie obiektów w czasie zbliżonym do rzeczywistego. Ponadto warto również przyjrzeć się zebranym nagraniom i dokonać ich oznaczenia, aby potem na ich podstawie wytrenować sieć neuronową poprawiając dokładność predykcji
+
+W paczce ze sprawozdaniem załączam ponadto nagrania oznaczone z pomocą programu small\_videos\_yolo. Ukazują one uzyskane efekty działania programu.
+
+\section{Możliwości rozwoju projektu}
+Tak jak wspomniałem wcześniej największe pole do dalszego rozwoju projektu stanowi przyspieszenie inferencji w programie small\_videos\_yolo. Program został napisany jako wielowątkowy, gdzie główne części programu dzieją się równolegle tak, aby przyspieszyć działanie. Największy potencjał do optymalizacji ma próba wczesnego oceniania czy dany blok jest warty dokonania na nim inferencji. Być może dobrym pomysłem byłoby przygotowanie funkcji, która za pomocą mniej zasobożernych metod oceniała by np. ilość krawędzi w bloku i eliminowała te w których krawędzie albo nie występują albo ich zagęszczenie jest odpowiednio niskie. 
+
+W celu ułatwienia programowania program small\_yolo\_videos zawiera zmienne globalne, które nie stanowią dobrej praktyki programistycznej. Aby ułatwić utrzymanie kodu jak również poprawić jego estetykę powinny zostać one zastąpione odpowiednimi strukturami, bądź przekazywaniem zmiennych z funkcji do funkcji.
+
+Wartym zaintersowania jest również kontynuacja pracy nad przygotowanym zbiorem danych tak, aby można było wykorzystać go do trenowania modeli na specyficzne dla lotnictwa klasy. Ponadto rozwinięcie koncepcji hostowania YOLO na Jetsonie i korzystania z niego za pomocą specjalnej autorskiej wtyczki do CVAT mogłoby znacząco przyspieszyć ten proces. 
